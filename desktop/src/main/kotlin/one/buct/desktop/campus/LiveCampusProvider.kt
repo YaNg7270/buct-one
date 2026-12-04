@@ -21,6 +21,26 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.HexFormat
 
+private const val TASK_ORIGIN = "https://course.buct.edu.cn"
+private const val TASK_HOME = "/meol/jpk/course/layout/newpage/index.jsp"
+private const val TASK_VIEW = "/meol/common/hw/student/hwtask.view.jsp"
+private val taskGroup = Regex("(homework|test)-([1-9][0-9]{0,18})")
+private val taskNumber = Regex("[1-9][0-9]{0,18}")
+
+/** Revalidate the account-scoped row against its selected course before passing a URL to the browser. */
+internal fun schoolHomeworkBrowserPage(row: CampusRow, courseKey: String): java.net.URI? {
+    val (kind, course) = taskGroup.matchEntire(courseKey)?.destructured ?: return null
+    val homework = row.id.substringAfter(':', "")
+    val individual = kind == "homework" && taskNumber.matches(homework) && row.id == "$courseKey:$homework"
+    if (row.id.isNotEmpty() && row.id != courseKey && !individual) return null
+    val paths = buildList {
+        add("$TASK_HOME?courseId=$course")
+        if (individual) add("$TASK_VIEW?hwtid=$homework")
+    }
+    val path = paths.firstOrNull { row.officialUrl == "$TASK_ORIGIN$it" || row.officialUrl == "$TASK_ORIGIN:443$it" }
+    return path?.let { java.net.URI.create("$TASK_ORIGIN$it") }
+}
+
 class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
     private val http = CampusTransport(client)
     private val card = CardActivity(client)
@@ -38,12 +58,15 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
         CampusModule.CARD -> card.transactions()
         CampusModule.ELECTRICITY -> throw CampusUnavailable("电费查询需要学校核准的网关和宿舍绑定授权。现有第三方网关无法确认绑定，暂不能同步")
         CampusModule.NETWORK_FEES -> networkStatus(network)
+        CampusModule.NEWS -> portalNews(http)
+        CampusModule.WEBVPN -> listOf(http.webVpnStatus(), webVpnBrowserEntry())
     }
 
     override fun detail(module: CampusModule, id: String): List<CampusRow> = when (module) {
         CampusModule.COURSES -> synchronized(courseLock) { courseItems(id).map { it.row } }
         CampusModule.TASKS -> synchronized(courseLock) { taskDetail(id) }
         CampusModule.MAIL -> mailDetail(id)
+        CampusModule.NEWS -> listOf(portalNewsDetail(http, id))
         else -> super.detail(module, id)
     }
 
@@ -67,11 +90,18 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
     }
 
     private fun taskDetail(key: String): List<CampusRow> {
-        val match = Regex("(homework|test)-([1-9][0-9]{0,18})").matchEntire(key) ?: throw CampusUnavailable("无效的课程标识")
+        val match = taskGroup.matchEntire(key) ?: throw CampusUnavailable("无效的课程标识")
         val (kind, id) = match.destructured
         val hosts = setOf(COURSE)
         val home = "https://$COURSE/meol/jpk/course/layout/newpage/index.jsp?courseId=$id"
         http.openSession("https://$COURSE/meol/homepage/common/sso_login.jsp", hosts)
+        if (kind == "homework") {
+            val reminder = http.get("https://$COURSE/meol/welcomepage/student/interaction_reminder_v8.jsp", hosts)
+            if (TheolParser.isPermissionDeniedOrExpired(reminder.text)) expired()
+            if (TheolParser.parsePendingCourses(reminder.text).first.none { it.lid == id }) {
+                return listOf(CampusRow("打开学校课程首页", "当前账号的学校待办清单未列出该课程的作业", id = key, officialUrl = home))
+            }
+        }
         val course = http.get(home, hosts)
         if (TheolParser.isPermissionDeniedOrExpired(course.text)) expired()
         if (kind == "test") {
@@ -84,9 +114,25 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
         val target = "https://$COURSE/meol/common/hw/student/hwtask.jsp?tagbug=client&strStyle=new03"
         val page = http.execute(Request.Builder().url(target).header("Referer", home).build(), hosts)
         if (TheolParser.isPermissionDeniedOrExpired(page.text)) expired()
-        val items = TheolParser.parseHomeworkPage(page.text, target, id, "", System.currentTimeMillis())
+        val doc = Jsoup.parse(page.text, page.url.toString())
+        val items = TheolParser.parseHomeworkPage(doc, target, id, "", System.currentTimeMillis())
         if (items.isEmpty()) requireKnownEmpty(page.text, TASK_EMPTY + "暂无数据")
-        return items.map { CampusRow(it.title, listOf(it.status, it.deadline).filter(String::isNotBlank).joinToString(" · "), officialUrl = home) }
+        // The Android parser can synthesize a detail URL or upgrade HTTP. Only use links present on the HTTPS page.
+        val listed = doc.select("table.valuelist a[href]:not([disabled])").asSequence()
+            .filterNot { it.attr("aria-disabled").equals("true", true) || it.className().contains("disabled", true) }
+            .mapNotNull { runCatching { page.url.toUri().resolve(it.attr("href")).toASCIIString() }.getOrNull() }
+            .toHashSet()
+        return items.map { item ->
+            val info = listOf(item.status, item.deadline).filter(String::isNotBlank).joinToString(" · ")
+            val fallback = CampusRow(item.title, info, id = key, officialUrl = home)
+            if (item.lid != id || !taskNumber.matches(item.hwtid)) return@map fallback
+            val row = fallback.copy(id = "$key:${item.hwtid}")
+            val candidates = listOfNotNull(item.submitHref.takeIf { item.canSubmit }, item.detailHref)
+            val individual = candidates.asSequence().filter { it in listed }.mapNotNull { href ->
+                schoolHomeworkBrowserPage(row.copy(officialUrl = href), key)
+            }.firstOrNull { it.rawPath == TASK_VIEW }
+            if (individual == null) fallback else row.copy(officialUrl = individual.toASCIIString())
+        }
     }
 
     private data class CourseItem(val row: CampusRow, val link: HttpUrl? = null, val referer: HttpUrl? = null)

@@ -14,13 +14,14 @@ import java.security.MessageDigest
 enum class CampusModule(val title: String) {
     COURSES("在线课程"), TASKS("课程待办"), MAIL("校园收件箱"), NOTICES("教务提醒"),
     LIBRARY("图书在借"), CALENDAR("教学日历"), SPORTS("体育成绩"), FITNESS("体测成绩"),
-    SECOND_CLASS("第二课堂"), PRACTICE("实践教学"), CARD("校园卡"), ELECTRICITY("宿舍电费"), NETWORK_FEES("校园网费")
+    SECOND_CLASS("第二课堂"), PRACTICE("实践教学"), CARD("校园卡"), ELECTRICITY("宿舍电费"), NETWORK_FEES("校园网费"),
+    NEWS("i 北化资讯"), WEBVPN("学校 WebVPN")
 }
 
 enum class CampusOrigin { LIVE, CACHED, DEMO, NEVER }
 data class CampusRow(
     val title: String, val detail: String = "", val id: String = "",
-    val attachmentPart: String = "", val suggestedFileName: String = "", val officialUrl: String = ""
+    val attachmentPart: String = "", val suggestedFileName: String = "", val officialUrl: String = "", val articleText: String = ""
 )
 data class CampusPage(val rows: List<CampusRow>, val origin: CampusOrigin, val capturedAt: Long, val notice: String = "")
 
@@ -121,6 +122,20 @@ class CampusRepository(private val cacheRoot: Path, private val accountKey: Stri
             }
             return CampusPage(values, CampusOrigin.DEMO, 0)
         }
+        val cached = readStored(module, id)
+        if (module == CampusModule.NEWS && id.isNotEmpty()) {
+            val feed = readStored(module, "")
+            if (feed.capturedAt >= cached.capturedAt) {
+                val item = feed.rows.firstOrNull { it.id == id }
+                if (item != null) return CampusPage(listOf(newsBody(item)), feed.origin, feed.capturedAt)
+            }
+        }
+        if (module == CampusModule.WEBVPN && id.isEmpty() && cached.origin == CampusOrigin.NEVER)
+            return cached.copy(rows = listOf(webVpnBrowserEntry()))
+        return cached
+    }
+
+    private fun readStored(module: CampusModule, id: String): CampusPage {
         val file = file(module, id)
         if (!Files.exists(file)) return CampusPage(emptyList(), CampusOrigin.NEVER, 0)
         return try {
@@ -132,7 +147,7 @@ class CampusRepository(private val cacheRoot: Path, private val accountKey: Stri
             val rows = (0 until items.length()).map { index ->
                 val item = items.getJSONArray(index)
                 CampusRow(item.getString(0), item.getString(1), item.getString(2), item.optString(3),
-                    item.optString(4), item.optString(5))
+                    item.optString(4), item.optString(5), item.optString(6))
             }
             CampusPage(rows, CampusOrigin.CACHED, json.getLong("at"))
         } catch (e: Exception) {
@@ -157,7 +172,7 @@ class CampusRepository(private val cacheRoot: Path, private val accountKey: Stri
             try {
                 val items = JSONArray()
                 fresh.forEach { items.put(JSONArray().put(it.title).put(it.detail).put(it.id)
-                    .put(it.attachmentPart).put(it.suggestedFileName).put(it.officialUrl)) }
+                    .put(it.attachmentPart).put(it.suggestedFileName).put(it.officialUrl).put(it.articleText)) }
                 val json = JSONObject().put("account", accountHash).put("key", name(module, id))
                     .put("at", captured).put("rows", items).toString().toByteArray()
                 val protected = try { WindowsDataProtection.protect(json) } finally { json.fill(0) }

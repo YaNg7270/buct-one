@@ -21,7 +21,7 @@ class CampusRepositoryTest {
     private data class Reply(val body: String, val redirect: String? = null, val type: String = "text/html")
 
     /** Terminal application interceptor. No request can reach DNS, a socket, or a campus service. */
-    private fun fixture(handle: (Request) -> Reply) = LiveCampusProvider(OkHttpClient.Builder()
+    private fun fixture(cookieJar: okhttp3.CookieJar = okhttp3.CookieJar.NO_COOKIES, handle: (Request) -> Reply) = LiveCampusProvider(OkHttpClient.Builder().cookieJar(cookieJar)
         .addInterceptor { chain ->
             val req = chain.request()
             val reply = handle(req)
@@ -242,6 +242,80 @@ class CampusRepositoryTest {
             }
         }
         assertTrue(provider.list(CampusModule.SECOND_CLASS).single().detail.contains("89"))
+    }
+
+    @Test fun portalNewsUsesFourSchoolColumnsAndOfflinePlainText() {
+        val seen = mutableSetOf<String>()
+        var offline = false
+        val provider = fixture { req ->
+            if (offline) throw IOException("offline")
+            if (req.url.host == "i.buct.edu.cn") Reply("<html>门户</html>")
+            else {
+                assertEquals("mnews.buct.edu.cn", req.url.host)
+                assertEquals("/mobile/getPortalArticleList16ByUser.rst", req.url.encodedPath)
+                val column = req.url.queryParameter("columnId")!!
+                seen += column
+                val contents = when (column) {
+                    "100011562" -> """[{"id":"21","title":"合成校闻","content":"<p>第一段</p><img src='https://outside.invalid/a'><script>bad()</script><p>第二段</p>","linkUrl":"https://example.buct.edu.cn/news/21.htm"}]"""
+                    "100011560" -> """[{"id":"22","title":"合成公告","summary":"校方摘要","linkUrl":"https://outside.invalid/x.htm"}]"""
+                    else -> "[]"
+                }
+                Reply("""{"result":"1","data":{"articles":$contents}}""", type = "application/json")
+            }
+        }
+        val live = provider.list(CampusModule.NEWS)
+        assertEquals(setOf("100011560","100011559","100011558","100011562"), seen)
+        val article = live.single { it.title == "合成校闻" }
+        val detail = provider.detail(CampusModule.NEWS, article.id).single()
+        assertEquals("第一段\n第二段", detail.detail)
+        assertEquals("https://example.buct.edu.cn/news/21.htm", detail.officialUrl)
+        val summary = live.single { it.title == "合成公告" }
+        assertTrue(summary.articleText.contains("校方提供的摘要"))
+        assertEquals("", summary.officialUrl)
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            val repo = CampusRepository(temp.root.toPath(), "news-local", provider)
+            assertEquals(CampusOrigin.LIVE, repo.refresh(CampusModule.NEWS).origin)
+            offline = true
+            val reopened = CampusRepository(temp.root.toPath(), "news-local", provider)
+            val cached = reopened.refreshDetail(CampusModule.NEWS, article.id)
+            assertEquals(CampusOrigin.CACHED, cached.origin)
+            assertEquals(detail, cached.rows.single())
+        }
+    }
+
+    @Test fun webVpnOfficialBrowserEntryAndSeparateDesktopSignInEvidence() {
+        var hasTicket = true
+        val jar = object : okhttp3.CookieJar {
+            override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {}
+            override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> =
+                if (hasTicket && url.host == "w.buct.edu.cn") listOf(okhttp3.Cookie.Builder().name("wengine_vpn_ticketw_buct_edu_cn")
+                    .value("offline-fixture").hostOnlyDomain(url.host).secure().build()) else emptyList()
+        }
+        var starts = 0
+        val provider = fixture(jar) { req ->
+            assertEquals("GET", req.method)
+            when {
+                req.url.host == "sidportal.buct.edu.cn" -> {
+                    assertEquals("https://w.buct.edu.cn/login?cas_login=true", req.url.queryParameter("service"))
+                    Reply("", "https://w.buct.edu.cn/login?cas_login=true&ticket=local")
+                }
+                req.url.host == "w.buct.edu.cn" && req.url.encodedPath == "/login" && req.url.querySize == 0 -> { starts++; Reply("<html>WebVPN</html>") }
+                req.url.host == "w.buct.edu.cn" && req.url.encodedPath == "/login" -> Reply("", "https://w.buct.edu.cn/portal")
+                req.url.host == "w.buct.edu.cn" && req.url.encodedPath == "/portal" -> Reply("<html>学校资源 <a href='/logout'>退出登录</a></html>")
+                else -> error("Unexpected host or path")
+            }
+        }
+        val root = temp.root.toPath()
+        val entry = CampusRepository(root, "vpn", provider).load(CampusModule.WEBVPN)
+        assertEquals(CampusOrigin.NEVER, entry.origin)
+        assertEquals(WEBVPN_LOGIN_URL, entry.rows.single().officialUrl)
+        assertEquals(0, starts)
+        val live = provider.list(CampusModule.WEBVPN)
+        assertTrue(live.first().title.contains("已确认"))
+        assertEquals(WEBVPN_LOGIN_URL, live.last().officialUrl)
+        hasTicket = false
+        assertTrue(provider.list(CampusModule.WEBVPN).first().detail.contains("未确认"))
+        assertEquals(2, starts)
     }
 
     @Test fun practiceUsesSessionSpecificKeyAndOnlyQueriesOwnStudyRecords() {

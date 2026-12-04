@@ -74,6 +74,24 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
     fun openSession(entry: String, hosts: Set<String>, stopAt: (HttpUrl) -> Boolean = { false }) =
         execute(Request.Builder().url(entry).build(), hosts + CAS_HOST, authNavigation = true, stopAt = stopAt)
 
+    fun webVpnStatus(): CampusRow {
+        val host = "w.buct.edu.cn"
+        client.newCall(Request.Builder().url(WEBVPN_LOGIN_URL).build()).execute().use { response ->
+            if (response.code !in 200..399) throw CampusUnavailable("学校 WebVPN 登录入口暂不可达")
+        }
+        val callback = "$WEBVPN_LOGIN_URL?cas_login=true"
+        val page = openSession(cas(callback), setOf(host))
+        if (page.url.host != host) throw CampusUnavailable("学校 WebVPN 尚未完成标准登录")
+        val hasTicket = client.cookieJar.loadForRequest("https://$host/".toHttpUrl()).any {
+            it.name == "wengine_vpn_ticketw_buct_edu_cn" && it.value.isNotBlank() && it.expiresAt > System.currentTimeMillis()
+        }
+        val verified = hasTicket && !page.url.encodedPath.contains("login", ignoreCase = true) &&
+            (page.text.contains("注销") || page.text.contains("退出登录") || page.text.contains("logout", ignoreCase = true))
+        val note = if (verified) "学校返回已登录的 WebVPN 页面，访问范围由学校授权。" else
+            "学校入口已响应，未确认此桌面账号具有 WebVPN 访问权限。可在浏览器中完成学校验证。"
+        return CampusRow(if (verified) "已确认学校 WebVPN 会话" else "学校 WebVPN 入口可达", note)
+    }
+
     fun downloadMail(url: HttpUrl, output: OutputStream, progress: (Long, Long?) -> Unit) {
         require(url.isHttps && url.host == "mailh.qiye.163.com" && url.port == 443 && url.encodedPath == "/js6/s")
         transfer(Request.Builder().url(url).header("Referer", "https://mailh.qiye.163.com/static/sirius-web/").build(), output, progress)

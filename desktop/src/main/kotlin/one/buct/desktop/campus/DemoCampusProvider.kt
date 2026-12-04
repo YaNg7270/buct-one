@@ -21,6 +21,9 @@ object DemoCampusProvider : CampusProvider {
         CampusModule.CARD -> listOf(CampusRow("校园卡余额", "示例金额 · 50.00 元"))
         CampusModule.ELECTRICITY -> listOf(CampusRow("宿舍余电", "示例读数 · 42 度"))
         CampusModule.NETWORK_FEES -> listOf(CampusRow("校园网余额", "示例金额 · 25.00 元"))
+        CampusModule.NEWS -> listOf(CampusRow("开放实验室征集学生作品", "北化新闻 · 示例新闻中心", id = "demo-news",
+            articleText = "示例正文：本次开放日将展示学生完成的工程实验作品，入场前请留意实验安全说明。"))
+        CampusModule.WEBVPN -> listOf(CampusRow("学校 WebVPN", "演示模式 · 学校授权后可在浏览器中访问校内资源"))
     }
 
     override fun detail(module: CampusModule, id: String) = when {
@@ -37,6 +40,7 @@ object DemoCampusProvider : CampusProvider {
         module == CampusModule.COURSES && id == "demo-course:resources:references" -> listOf(
             CampusRow("参考清单.txt", "示例课程文件", attachmentPart = "demo-list", suggestedFileName = "参考清单.txt"))
         module == CampusModule.TASKS && id == "demo-homework" -> listOf(CampusRow("实验预习报告", "示例任务 · 待提交"))
+        module == CampusModule.NEWS && id == "demo-news" -> listOf(newsBody(list(CampusModule.NEWS).single()))
         else -> emptyList()
     }
 

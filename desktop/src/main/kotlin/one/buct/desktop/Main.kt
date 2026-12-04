@@ -53,9 +53,12 @@ private fun logo():BufferedImage {
 fun main(args:Array<String>)=application {
     val appDir=remember { Path.of(System.getenv("LOCALAPPDATA")?:System.getProperty("user.home"),"BuctOneDesktop") }
     val identity=remember { DesktopIdentity(appDir) }
-    val prefs=remember { Preferences.userRoot().node("one/buct/desktop") }
-    var mode by remember { mutableStateOf(prefs.get("theme","system")) }
-    var reduced by remember { mutableStateOf(prefs.getBoolean("reduced",false)) }
+    val launchedDemo = "--demo" in args
+    val prefs=remember { Preferences.userRoot().node(if(launchedDemo) "one/buct/desktop/demo" else "one/buct/desktop") }
+    val previewTheme = if (launchedDemo) args.firstOrNull { it.startsWith("--theme=") }
+        ?.substringAfter('=')?.takeIf { it in setOf("dark","light","system") } else null
+    var mode by remember { mutableStateOf(previewTheme ?: prefs.get("theme","system")) }
+    var reduced by remember { mutableStateOf(launchedDemo && "--reduce-motion" in args || prefs.getBoolean("reduced",false)) }
     val sysQuiet=remember {windowsReducedMotion()}
     var trayOnClose by remember { mutableStateOf(prefs.getBoolean("closeToTray",false)) }
     var visible by remember {mutableStateOf(true)}
@@ -68,7 +71,11 @@ fun main(args:Array<String>)=application {
         val file=java.io.File(System.getenv("WINDIR")?:"C:/Windows","Fonts/msyh.ttc")
         runCatching { if(file.exists()) FontFamily(Font(file)) else null }.getOrNull()
     }
-    val windowState=rememberWindowState(width=1240.dp,height=800.dp)
+    val workArea = remember { GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }
+    val windowState=rememberWindowState(
+        width=minOf(1240,workArea.width).dp,
+        height=minOf(800,workArea.height).dp
+    )
     var tray by remember {mutableStateOf<TrayIcon?>(null)}
     if (SystemTray.isSupported()) DisposableEffect(Unit) {
         val popup=PopupMenu()
@@ -86,7 +93,10 @@ fun main(args:Array<String>)=application {
         MaterialTheme(colors=if(dark) darkColors(primary=Theme.current.accent,surface=Theme.current.surface,background=Theme.current.canvas) else lightColors(primary=Theme.current.accent,surface=Theme.current.surface,background=Theme.current.canvas)) {
             Window(visible=visible,onCloseRequest={ if(trayOnClose&&tray!=null) visible=false else exitApplication() },
                 state=windowState,title="北化一站 · BUCT One") {
-                LaunchedEffect(Unit){window.minimumSize=Dimension(780,560);window.iconImage=logo()}
+                LaunchedEffect(Unit){
+                    window.minimumSize=Dimension(minOf(780,workArea.width),minOf(560,workArea.height))
+                    window.iconImage=logo()
+                }
                 if(graduateHome) {
                     var term by remember {mutableStateOf(Term.today())}
                     var pickTerm by remember {mutableStateOf(false)}
