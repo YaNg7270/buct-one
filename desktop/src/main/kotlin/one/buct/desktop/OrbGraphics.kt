@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,9 +39,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
@@ -54,45 +62,6 @@ internal enum class OrbMode { MOON, RIPPLE, DRAPE }
 
 internal enum class OrbState { IDLE, THINKING, SEARCHING, DONE }
 
-// 5x7 pixel dot-matrix bitmap glyphs (5 columns wide, 7 rows tall per character)
-private val DOT_GLYPHS: Map<Char, IntArray> = mapOf(
-    '0' to intArrayOf(0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110),
-    '1' to intArrayOf(0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110),
-    '2' to intArrayOf(0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111),
-    '3' to intArrayOf(0b01110, 0b10001, 0b00001, 0b00110, 0b00001, 0b10001, 0b01110),
-    '4' to intArrayOf(0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010),
-    '5' to intArrayOf(0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110),
-    '6' to intArrayOf(0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110),
-    '7' to intArrayOf(0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000),
-    '8' to intArrayOf(0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110),
-    '9' to intArrayOf(0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100),
-    ':' to intArrayOf(0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000),
-    '.' to intArrayOf(0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00110, 0b00110),
-    '-' to intArrayOf(0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000),
-    '/' to intArrayOf(0b00001, 0b00010, 0b00100, 0b00100, 0b01000, 0b10000, 0b00000),
-    '%' to intArrayOf(0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011),
-    '+' to intArrayOf(0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000),
-    ' ' to intArrayOf(0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000),
-    'A' to intArrayOf(0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001),
-    'B' to intArrayOf(0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110),
-    'C' to intArrayOf(0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110),
-    'D' to intArrayOf(0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100),
-    'E' to intArrayOf(0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111),
-    'F' to intArrayOf(0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000),
-    'G' to intArrayOf(0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110),
-    'H' to intArrayOf(0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001),
-    'I' to intArrayOf(0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110),
-    'M' to intArrayOf(0b10001, 0b11011, 0b10101, 0b10001, 0b10001, 0b10001, 0b10001),
-    'N' to intArrayOf(0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001),
-    'O' to intArrayOf(0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110),
-    'P' to intArrayOf(0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000),
-    'R' to intArrayOf(0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001),
-    'S' to intArrayOf(0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110),
-    'T' to intArrayOf(0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100),
-    'U' to intArrayOf(0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110),
-    'W' to intArrayOf(0b10001, 0b10001, 0b10001, 0b10001, 0b10101, 0b11011, 0b10001),
-)
-
 private val BAYER_4X4 = arrayOf(
     floatArrayOf(0f / 16f, 8f / 16f, 2f / 16f, 10f / 16f),
     floatArrayOf(12f / 16f, 4f / 16f, 14f / 16f, 6f / 16f),
@@ -101,8 +70,8 @@ private val BAYER_4X4 = arrayOf(
 )
 
 /**
- * True pixel dot-matrix numeral and micro-code renderer.
- * Draws crisp lit dots plus subtle unlit matrix background cells so time and KPIs read as hardware dot-matrix glyphs.
+ * High-legibility solid tabular numeral readout (compatible signature with legacy DotMatrixDigits).
+ * Renders continuous native Material Text with system monospace tabular digits and full plain-text semantics.
  */
 @Composable
 internal fun DotMatrixDigits(
@@ -118,53 +87,41 @@ internal fun DotMatrixDigits(
     accentColor: Color = Theme.current.signal,
     roundDots: Boolean = true,
 ) {
-    val clean = text.uppercase().ifEmpty { "-" }
-    val colsPerChar = 5
-    val rowsPerChar = 7
-    val charWidth = dotSize * colsPerChar + dotGap * (colsPerChar - 1)
-    val totalWidth = charWidth * clean.length + charGap * (clean.length - 1).coerceAtLeast(0)
-    val totalHeight = dotSize * rowsPerChar + dotGap * (rowsPerChar - 1)
-
-    Canvas(modifier.size(width = totalWidth, height = totalHeight)) {
-        if (size.width <= 0f || size.height <= 0f) return@Canvas
-        val dotPx = dotSize.toPx()
-        val gapPx = dotGap.toPx()
-        val stepPx = dotPx + gapPx
-        val charW = dotPx * colsPerChar + gapPx * (colsPerChar - 1)
-        val charStep = charW + charGap.toPx()
-        val radius = dotPx * 0.5f
-
-        clean.forEachIndexed { idx, ch ->
-            val glyph = DOT_GLYPHS[ch] ?: DOT_GLYPHS['-']!!
-            val originX = idx * charStep
-            val isNarrowSymbol = ch == ':' || ch == '.'
-            val activeTint = if (accentChar != null && ch == accentChar) accentColor else color
-            for (r in 0 until rowsPerChar) {
-                val bits = glyph[r]
-                for (c in 0 until colsPerChar) {
-                    val lit = ((bits shr (4 - c)) and 1) == 1
-                    if (!lit && (!showGhost || isNarrowSymbol && (c == 0 || c == 4))) continue
-                    val x = originX + c * stepPx
-                    val y = r * stepPx
-                    val drawColor = if (lit) activeTint else ghostColor
-                    if (roundDots) {
-                        drawCircle(
-                            color = drawColor,
-                            radius = if (lit) radius else radius * 0.68f,
-                            center = Offset(x + radius, y + radius),
-                        )
-                    } else {
-                        drawRoundRect(
-                            color = drawColor,
-                            topLeft = Offset(x, y),
-                            size = Size(dotPx, dotPx),
-                            cornerRadius = CornerRadius(dotPx * 0.2f, dotPx * 0.2f),
-                        )
-                    }
+    val display = text.ifEmpty { "—" }
+    val fontSp = (dotSize.value * 8.4f).coerceIn(18f, 44f)
+    val weight = if (dotSize >= 3.2.dp) FontWeight.Bold else FontWeight.SemiBold
+    val letterSp = (charGap.value * 0.12f).coerceIn(0f, 1.0f)
+    val styled = buildAnnotatedString {
+        if (accentChar == null) {
+            append(display)
+        } else {
+            val targetUpper = accentChar.uppercaseChar()
+            for (ch in display) {
+                if (ch == accentChar || ch.uppercaseChar() == targetUpper) {
+                    withStyle(SpanStyle(color = accentColor)) { append(ch) }
+                } else {
+                    append(ch)
                 }
             }
         }
     }
+
+    Text(
+        text = styled,
+        modifier = modifier,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        style = TextStyle(
+            color = color,
+            fontSize = fontSp.sp,
+            lineHeight = (fontSp * 1.12f).sp,
+            fontWeight = weight,
+            fontFamily = FontFamily.Monospace,
+            fontFeatureSettings = "tnum",
+            letterSpacing = letterSp.sp,
+        ),
+    )
 }
 
 /**
@@ -440,13 +397,13 @@ internal fun DitherWaveBox(
 
         val progress = wave.value
         val showSweep = !quiet && progress < 0.995f
-        val showBusyRim = busy && (!quiet || true)
+        val showBusyRim = busy
         if (showSweep || showBusyRim) {
             Canvas(Modifier.matchParentSize()) {
                 if (size.width <= 0f || size.height <= 0f) return@Canvas
-                val cell = 6.dp.toPx()
-                val cols = (size.width / cell).toInt().coerceIn(1, 140)
-                val rows = (size.height / cell).toInt().coerceIn(1, 90)
+                val cell = max(6.dp.toPx(), max(size.width / 110f, size.height / 75f)).coerceAtLeast(1f)
+                val cols = (size.width / cell).toInt().coerceAtLeast(1)
+                val rows = (size.height / cell).toInt().coerceAtLeast(1)
                 val cx = size.width * 0.5f
                 val cy = size.height * 0.55f
                 val maxDist = sqrt(cx * cx + cy * cy).coerceAtLeast(1f)
@@ -723,17 +680,18 @@ internal fun DotMatrixGrid(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(
                 Modifier.width(22.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalAlignment = Alignment.Start,
             ) {
                 for (r in 0 until rows) {
                     val isToday = r == highlightRow
-                    MonoLabel(
-                        text = rowLabels.getOrElse(r) { "" },
-                        size = 10,
-                        color = if (isToday) accentColor else p.secondary,
-                        weight = if (isToday) FontWeight.Bold else FontWeight.Medium,
-                    )
+                    Box(Modifier.height(17.dp), contentAlignment = Alignment.CenterStart) {
+                        MonoLabel(
+                            text = rowLabels.getOrElse(r) { "" },
+                            size = 10,
+                            color = if (isToday) accentColor else p.secondary,
+                            weight = if (isToday) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    }
                 }
             }
             Canvas(Modifier.weight(1f).height((rows * 17).dp)) {
