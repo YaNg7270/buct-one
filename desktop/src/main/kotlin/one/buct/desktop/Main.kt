@@ -61,6 +61,7 @@ fun main(args:Array<String>)=application {
     var visible by remember {mutableStateOf(true)}
     var pop by remember {mutableStateOf(false)}
     var signed by remember { mutableStateOf<String?>(null) }
+    var graduateHome by remember { mutableStateOf(false) }
     var demo by remember {mutableStateOf(args.contains("--demo"))}
     val prefsRoot=remember { appDir }
     val localizedFont=remember {
@@ -86,7 +87,18 @@ fun main(args:Array<String>)=application {
             Window(visible=visible,onCloseRequest={ if(trayOnClose&&tray!=null) visible=false else exitApplication() },
                 state=windowState,title="北化一站 · BUCT One") {
                 LaunchedEffect(Unit){window.minimumSize=Dimension(780,560);window.iconImage=logo()}
-                if(signed==null&&!demo) LoginView(identity,{signed=it;demo=false},{demo=true})
+                if(graduateHome) {
+                    var term by remember {mutableStateOf(Term.today())}
+                    var pickTerm by remember {mutableStateOf(false)}
+                    Column(Modifier.fillMaxSize().background(Theme.current.canvas).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            Brand();Spacer(Modifier.weight(1f))
+                            Action(term.label,{pickTerm=true});Action("返回登录选择",{graduateHome=false})
+                        }
+                        GraduateTool(appDir,"standalone-graduate",term,false)
+                    }
+                    if(pickTerm)TermDialog(term,{pickTerm=false}){term=it;pickTerm=false}
+                } else if(signed==null&&!demo) LoginView(identity,{signed=it;demo=false},{demo=true},{graduateHome=true})
                 else key(signed,demo) {
                     Workspace(prefsRoot,identity,signed,demo,args,mode,reduced,trayOnClose,
                         setMode={mode=it;prefs.put("theme",it)}, setReduced={reduced=it;prefs.putBoolean("reduced",it)},

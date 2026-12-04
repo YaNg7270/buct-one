@@ -2,17 +2,22 @@ package com.buct.course.importer
 
 import org.w3c.dom.Element
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.nio.charset.Charset
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.XMLConstants
+import javax.xml.stream.XMLInputFactory
+import javax.xml.stream.XMLStreamConstants
 import kotlin.math.roundToLong
 
 data class ParsedSheetTable(
     val name: String,
     val rows: List<List<String>>,
-    val hyperlinks: Map<Pair<Int, Int>, String> = emptyMap()
+    val hyperlinks: Map<Pair<Int, Int>, String> = emptyMap(),
+    val date1904: Boolean = false
 )
 
 /**
@@ -21,38 +26,71 @@ data class ParsedSheetTable(
  * - 支持 `.csv`（UTF-8 BOM / UTF-8 / GBK 自动识别，兼容多行引号单元格）
  */
 object XlsxSheetReader {
+    // Adapted from app/.../importer/XlsxSheetReader.kt (BUCT One, GPL-3.0).
+    // These are desktop task-table limits, not limits imposed by the Excel file format.
+    const val FILE_BYTES = 4 * 1024 * 1024
+    private const val ENTRY_BYTES = 2 * 1024 * 1024
+    private const val TOTAL_BYTES = 12 * 1024 * 1024
+    private const val MAX_ROWS = 3000
+    private const val MAX_COLS = 64
+    private const val MAX_CELLS = 60_000
+    private const val CELL_CHARS = 4096
+    private class Budget(var matrix: Long = MAX_CELLS.toLong(), var merge: Long = 30_000,
+                         var nodes: Int = 160_000, var chars: Long = 3_000_000)
+    private fun limit(ok: Boolean) = require(ok) { "表格结构或数据量超出桌面任务导入上限" }
 
     private val cellRefRegex = Regex("^([A-Za-z]+)(\\d+)$")
 
     fun readBytes(bytes: ByteArray, fileName: String): List<ParsedSheetTable> {
+        limit(bytes.size <= FILE_BYTES)
         val lower = fileName.lowercase()
-        return if (lower.endsWith(".csv") || lower.endsWith(".tsv") || lower.endsWith(".txt")) {
-            listOf(readCsv(bytes, fileName.substringBeforeLast('.')))
-        } else {
-            val isZip = bytes.size >= 2 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
-            if (isZip) readXlsx(bytes) else listOf(readCsv(bytes, fileName.substringBeforeLast('.')))
+        return when {
+            lower.endsWith(".tsv") -> listOf(ParsedSheetTable(fileName.substringBeforeLast('.'),parseDelimitedRows(decodeCsvText(bytes),'\t')))
+            lower.endsWith(".csv") -> listOf(readCsv(bytes, fileName.substringBeforeLast('.')))
+            lower.endsWith(".xlsx") -> readXlsx(bytes)
+            else -> throw IllegalArgumentException("请选择 .xlsx、.csv 或 .tsv 表格")
         }
     }
 
     fun readXlsx(bytes: ByteArray): List<ParsedSheetTable> {
+        limit(bytes.size <= FILE_BYTES)
+        var count = 0
+        var total = 0L
+        val budget = Budget()
         val entries = LinkedHashMap<String, ByteArray>()
+        val names = hashSetOf<String>()
         ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+            val chunk = ByteArray(8192)
             while (true) {
                 val entry = zis.nextEntry ?: break
-                if (!entry.isDirectory) {
-                    entries[entry.name.removePrefix("/")] = zis.readBytes()
+                val name = entry.name
+                limit(++count <= 256 && name.length <= 256 && entry.size <= ENTRY_BYTES)
+                require(!name.startsWith('/') && '\\' !in name && ".." !in name.split('/') && names.add(name)) { "表格压缩成员路径无效" }
+                val keep = !entry.isDirectory && name.startsWith("xl/") && (name.endsWith(".xml") || name.endsWith(".rels"))
+                val out = if (keep) ByteArrayOutputStream() else null
+                var size = 0L
+                while (true) {
+                    val n = zis.read(chunk)
+                    if (n < 0) break
+                    size += n; total += n
+                    limit(size <= ENTRY_BYTES && total <= TOTAL_BYTES)
+                    out?.write(chunk,0,n)
                 }
+                if (out != null) entries[name] = out.toByteArray()
                 zis.closeEntry()
             }
         }
 
-        val sharedStrings = entries["xl/sharedStrings.xml"]?.let(::parseSharedStrings).orEmpty()
+        val sharedStrings = entries["xl/sharedStrings.xml"]?.let { parseSharedStrings(it,budget) }.orEmpty()
         val workbookBytes = entries["xl/workbook.xml"]
             ?: throw IllegalArgumentException("无效的 .xlsx 文件：缺少 xl/workbook.xml")
-        val workbookRels = entries["xl/_rels/workbook.xml.rels"]?.let(::parseRelationships).orEmpty()
+        val workbookRels = entries["xl/_rels/workbook.xml.rels"]?.let { parseRelationships(it,budget) }.orEmpty()
 
-        val wbDoc = parseXml(workbookBytes)
+        val wbDoc = parseXml(workbookBytes,budget)
+        val date1904 = wbDoc.getElementsByTagName("workbookPr").item(0)?.attributes?.getNamedItem("date1904")?.nodeValue in setOf("1","true")
         val sheetNodes = wbDoc.getElementsByTagName("sheet")
+        limit(sheetNodes.length in 1..16)
+        val usedSheets = hashSetOf<String>()
         val result = mutableListOf<ParsedSheetTable>()
 
         for (i in 0 until sheetNodes.length) {
@@ -65,16 +103,18 @@ object XlsxSheetReader {
             val normalizedTarget = rawTarget.removePrefix("/").let {
                 if (it.startsWith("xl/")) it else "xl/$it"
             }
-            val sheetBytes = entries[normalizedTarget] ?: continue
+            require(usedSheets.add(normalizedTarget) && normalizedTarget.startsWith("xl/worksheets/") && ".." !in normalizedTarget.split('/')) { "工作表引用无效" }
+            val sheetBytes = entries[normalizedTarget] ?: throw IllegalArgumentException("缺少工作表内容")
             val sheetFileName = normalizedTarget.substringAfterLast('/')
             val relsPath = "xl/worksheets/_rels/$sheetFileName.rels"
-            val sheetRels = entries[relsPath]?.let(::parseRelationships).orEmpty()
-            result += parseWorksheet(sheetName, sheetBytes, sharedStrings, sheetRels)
+            val sheetRels = entries[relsPath]?.let { parseRelationships(it,budget) }.orEmpty()
+            result += parseWorksheet(sheetName, sheetBytes, sharedStrings, sheetRels,budget).copy(date1904=date1904)
         }
         return result
     }
 
     fun readCsv(bytes: ByteArray, sheetName: String = "Sheet1"): ParsedSheetTable {
+        limit(bytes.size <= FILE_BYTES)
         val text = decodeCsvText(bytes)
         val delimiter = detectDelimiter(text)
         val rows = parseDelimitedRows(text, delimiter)
@@ -98,16 +138,40 @@ object XlsxSheetReader {
         return cal.timeInMillis
     }
 
-    private fun parseXml(bytes: ByteArray) =
-        DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = true
-            runCatching {
-                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+    private fun parseXml(bytes: ByteArray, budget: Budget): org.w3c.dom.Document {
+        // Bound element/attribute counts and depth before allocating a DOM.
+        val stream = XMLInputFactory.newDefaultFactory().apply {
+            setProperty(XMLInputFactory.SUPPORT_DTD,false)
+            setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES,false)
+            setProperty(XMLConstants.ACCESS_EXTERNAL_DTD,"")
+        }.createXMLStreamReader(ByteArrayInputStream(bytes))
+        var depth = 0
+        var partNodes = 0
+        try {
+            while (stream.hasNext()) when (stream.next()) {
+                XMLStreamConstants.START_ELEMENT -> {
+                    limit(++depth <= 48 && ++partNodes <= 36000 && --budget.nodes >= 0 && stream.attributeCount <= 40)
+                    for (i in 0 until stream.attributeCount) limit(stream.getAttributeValue(i).length <= CELL_CHARS)
+                }
+                XMLStreamConstants.END_ELEMENT -> depth--
+                XMLStreamConstants.DTD, XMLStreamConstants.ENTITY_REFERENCE -> throw IllegalArgumentException("导入表格不支持 DTD 或实体引用")
             }
+        } finally { stream.close() }
+        return DocumentBuilderFactory.newDefaultInstance().apply {
+            isNamespaceAware = true
+            isXIncludeAware = false
+            isExpandEntityReferences = false
+            setFeature(XMLConstants.FEATURE_SECURE_PROCESSING,true)
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl",true)
+            setFeature("http://xml.org/sax/features/external-general-entities",false)
+            setFeature("http://xml.org/sax/features/external-parameter-entities",false)
+            setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD,"")
+            setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA,"")
         }.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
+    }
 
-    private fun parseSharedStrings(bytes: ByteArray): List<String> {
-        val doc = parseXml(bytes)
+    private fun parseSharedStrings(bytes: ByteArray, budget: Budget): List<String> {
+        val doc = parseXml(bytes,budget)
         val sis = doc.getElementsByTagName("si")
         val list = ArrayList<String>(sis.length)
         for (i in 0 until sis.length) {
@@ -115,15 +179,17 @@ object XlsxSheetReader {
             val ts = si.getElementsByTagName("t")
             val sb = StringBuilder()
             for (j in 0 until ts.length) {
-                sb.append(ts.item(j)?.textContent.orEmpty())
+                val part = ts.item(j)?.textContent.orEmpty()
+                limit(sb.length.toLong()+part.length <= CELL_CHARS)
+                sb.append(part)
             }
             list += sb.toString()
         }
         return list
     }
 
-    private fun parseRelationships(bytes: ByteArray): Map<String, String> {
-        val doc = parseXml(bytes)
+    private fun parseRelationships(bytes: ByteArray, budget: Budget): Map<String, String> {
+        val doc = parseXml(bytes,budget)
         val nodes = doc.getElementsByTagName("Relationship")
         val map = LinkedHashMap<String, String>()
         for (i in 0 until nodes.length) {
@@ -141,9 +207,10 @@ object XlsxSheetReader {
         sheetName: String,
         bytes: ByteArray,
         sharedStrings: List<String>,
-        sheetRels: Map<String, String>
+        sheetRels: Map<String, String>,
+        budget: Budget
     ): ParsedSheetTable {
-        val doc = parseXml(bytes)
+        val doc = parseXml(bytes,budget)
         val cells = LinkedHashMap<Pair<Int, Int>, String>()
         var maxRow = -1
         var maxCol = -1
@@ -165,7 +232,11 @@ object XlsxSheetReader {
                     if (isNode != null) {
                         val ts = isNode.getElementsByTagName("t")
                         buildString {
-                            for (j in 0 until ts.length) append(ts.item(j)?.textContent.orEmpty())
+                            for (j in 0 until ts.length) {
+                                val part = ts.item(j)?.textContent.orEmpty()
+                                limit(length.toLong()+part.length <= CELL_CHARS)
+                                append(part)
+                            }
                         }
                     } else ""
                 }
@@ -173,6 +244,9 @@ object XlsxSheetReader {
                 else -> firstChildText(c, "v").orEmpty()
             }
             if (value.isNotEmpty()) {
+                limit(value.length <= CELL_CHARS)
+                budget.chars -= value.length
+                limit(budget.chars >= 0)
                 cells[rowIdx to colIdx] = value
                 if (rowIdx > maxRow) maxRow = rowIdx
                 if (colIdx > maxCol) maxCol = colIdx
@@ -188,8 +262,14 @@ object XlsxSheetReader {
             if (parts.size != 2) continue
             val start = parseCellRef(parts[0]) ?: continue
             val end = parseCellRef(parts[1]) ?: continue
+            limit(end.first >= start.first && end.second >= start.second)
+            val area = (end.first-start.first+1L)*(end.second-start.second+1L)
+            budget.merge -= area
+            limit(budget.merge >= 0)
             val anchorVal = cells[start.first to start.second].orEmpty()
             if (anchorVal.isEmpty()) continue
+            budget.chars -= area * anchorVal.length
+            limit(budget.chars >= 0)
             for (r in start.first..end.first) {
                 for (col in start.second..end.second) {
                     if (cells[r to col].isNullOrEmpty()) {
@@ -221,6 +301,8 @@ object XlsxSheetReader {
             return ParsedSheetTable(sheetName, emptyList(), hyperlinks)
         }
 
+        budget.matrix -= (maxRow + 1L)*(maxCol + 1L)
+        limit(budget.matrix >= 0)
         val rows = List(maxRow + 1) { r ->
             List(maxCol + 1) { c -> cells[r to c].orEmpty() }
         }
@@ -240,13 +322,16 @@ object XlsxSheetReader {
         firstChildElement(parent, localName)?.textContent
 
     private fun parseCellRef(ref: String): Pair<Int, Int>? {
+        limit(ref.length <= 12)
         val match = cellRefRegex.matchEntire(ref.trim()) ?: return null
         val colLetters = match.groupValues[1].uppercase()
-        val rowNum = match.groupValues[2].toIntOrNull() ?: return null
+        val rowNum = match.groupValues[2].toIntOrNull() ?: throw IllegalArgumentException("无效的单元格行号")
+        limit(rowNum in 1..MAX_ROWS && colLetters.length <= 2)
         var col = 0
         for (ch in colLetters) {
             col = col * 26 + (ch - 'A' + 1)
         }
+        limit(col in 1..MAX_COLS)
         return (rowNum - 1) to (col - 1)
     }
 
@@ -278,50 +363,50 @@ object XlsxSheetReader {
         val currentRow = mutableListOf<String>()
         val cell = StringBuilder()
         var inQuotes = false
+        var count = 0
+        fun append(ch: Char) { limit(cell.length < CELL_CHARS); cell.append(ch) }
+        fun finishCell() {
+            limit(currentRow.size < MAX_COLS && ++count <= MAX_CELLS)
+            currentRow += cell.toString()
+            cell.clear()
+        }
+        fun finishRow() {
+            limit(rows.size < MAX_ROWS)
+            finishCell()
+            rows += currentRow.toList()
+            currentRow.clear()
+        }
         var i = 0
         while (i < text.length) {
             val ch = text[i]
             if (inQuotes) {
                 if (ch == '"') {
                     if (i + 1 < text.length && text[i + 1] == '"') {
-                        cell.append('"')
+                        append('"')
                         i += 2
                         continue
                     } else {
                         inQuotes = false
                     }
                 } else {
-                    cell.append(ch)
+                    append(ch)
                 }
             } else {
                 when (ch) {
                     '"' -> inQuotes = true
-                    delimiter -> {
-                        currentRow += cell.toString()
-                        cell.clear()
-                    }
+                    delimiter -> finishCell()
                     '\r' -> {
                         if (i + 1 < text.length && text[i + 1] == '\n') i++
-                        currentRow += cell.toString()
-                        cell.clear()
-                        rows += currentRow.toList()
-                        currentRow.clear()
+                        finishRow()
                     }
-                    '\n' -> {
-                        currentRow += cell.toString()
-                        cell.clear()
-                        rows += currentRow.toList()
-                        currentRow.clear()
-                    }
-                    else -> cell.append(ch)
+                    '\n' -> finishRow()
+                    else -> append(ch)
                 }
             }
             i++
         }
-        if (cell.isNotEmpty() || currentRow.isNotEmpty()) {
-            currentRow += cell.toString()
-            rows += currentRow.toList()
-        }
+        require(!inQuotes) { "CSV/TSV 引号未闭合" }
+        if (cell.isNotEmpty() || currentRow.isNotEmpty()) finishRow()
         return rows
     }
 }

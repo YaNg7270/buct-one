@@ -179,7 +179,6 @@ private fun academicError(e: Exception): String = when (e) {
 
 @Composable private fun EnrollmentTool(root: Path, user: String, demo: Boolean) {
     val p = Theme.current
-    val scope = rememberCoroutineScope()
     val queue = remember(root,user,demo) { if (demo) null else EnrollmentQueue(root) }
     var graduate by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -217,12 +216,12 @@ private fun academicError(e: Exception): String = when (e) {
             Label("记录课程与教学班。选课、退课和结果确认均在学校系统内完成。", 13, p.secondary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Input(course,{course=it.take(120)},"课程名称",Modifier.weight(1f))
-                Input(section,{section=it.take(120)},"教学班或课程代码",Modifier.weight(1f))
+                Input(section,{section=it.take(120)},"教学班或代码（选填）",Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                 Action("选课意向", { drop = false }, primary = !drop)
                 Action("退课意向", { drop = true }, primary = drop)
-                Action("加入清单", { add = true }, enabled = !busy && course.isNotBlank() && section.isNotBlank())
+                Action("加入清单", { add = true }, enabled = !busy && course.isNotBlank())
             }
             if (demo) Label("演示清单仅在当前页面有效，官网操作已关闭。", 12, p.secondary)
             OfficialButton("打开学校选退课系统", if (graduate) OfficialSchoolPage.GRADUATE_SELECTION else OfficialSchoolPage.UNDERGRADUATE_SELECTION, demo)
@@ -254,7 +253,7 @@ private fun academicError(e: Exception): String = when (e) {
     }
 }
 
-@Composable private fun GraduateTool(root: Path, user: String, term: Term, demo: Boolean) {
+@Composable internal fun GraduateTool(root: Path, user: String, term: Term, demo: Boolean) {
     val p=Theme.current
     val scope=rememberCoroutineScope()
     val enrolled = remember(root,user,demo) {

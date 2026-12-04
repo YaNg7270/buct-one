@@ -224,4 +224,18 @@ class DesktopIdentityTest {
             } finally { dir.toFile().deleteRecursively() }
         }
     }
+
+    @Test fun localEnrollmentChecklistIsAccountScopedAndDoesNotSubmit() {
+        assumeTrue(System.getProperty("os.name").startsWith("Windows"))
+        val dir = Files.createTempDirectory("desktop-enrollment-fixture")
+        try {
+            val queue = EnrollmentQueue(dir)
+            val entry = queue.add("ug|fixture","课程甲","1 班",EnrollmentOperation.ENROLL)
+            assertEquals(entry,queue.add("ug|fixture","课程甲","1 班",EnrollmentOperation.ENROLL))
+            assertTrue(queue.list("graduate|fixture").isEmpty())
+            assertEquals(listOf(entry),EnrollmentQueue(dir).list("ug|fixture"))
+            queue.remove("ug|fixture",entry.id)
+            assertTrue(queue.list("ug|fixture").isEmpty())
+        } finally { dir.toFile().deleteRecursively() }
+    }
 }

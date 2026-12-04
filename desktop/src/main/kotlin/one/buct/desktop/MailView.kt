@@ -41,7 +41,7 @@ private fun chooseFile(saveName: String? = null): Path? {
     val dialog = FileDialog(null as Frame?, if (saveName == null) "选择本地预览文件" else "另存附件",
         if (saveName == null) FileDialog.LOAD else FileDialog.SAVE)
     return try {
-        if (saveName != null) dialog.file = saveName.replace(Regex("""[\/:*?"<>|\p{Cntrl}]"""), "_").take(120)
+        if (saveName != null) dialog.file = saveName.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_").take(120)
         dialog.isVisible = true
         dialog.files.firstOrNull()?.toPath()
     } finally { dialog.dispose() }
@@ -81,6 +81,7 @@ private fun safeFailure(e: Exception) = when (e) {
     var error by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     var onlyUnread by remember { mutableStateOf(false) }
+    var cardLogin by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<CampusRow?>(null) }
     LaunchedEffect(revision) {
         busy = true
@@ -104,8 +105,12 @@ private fun safeFailure(e: Exception) = when (e) {
             if ((page?.capturedAt ?: 0) > 0) Label(Instant.ofEpochMilli(page!!.capturedAt)
                 .atZone(campusZone).format(DateTimeFormatter.ofPattern("MM-dd HH:mm")), 12, p.secondary)
             Spacer(Modifier.weight(1f))
+            if (module == CampusModule.CARD && page != null && page?.origin != CampusOrigin.DEMO) {
+                Action("校园卡认证", { cardLogin = true }, enabled = !busy)
+            }
             Action(if (busy) "正在读取…" else "刷新", { revision++ }, enabled = !busy)
         }
+        if (cardLogin) CardLogin(repo, { cardLogin = false }) { cardLogin = false; revision++ }
         val notice = error.ifBlank { page?.notice.orEmpty() }
         if (notice.isNotBlank()) Label(notice, 12, p.secondary, lines = 3)
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
@@ -152,7 +157,7 @@ private fun safeFailure(e: Exception) = when (e) {
     val p = Theme.current
     val scope = rememberCoroutineScope()
     val mail = module == CampusModule.MAIL
-    val hasDetail = selected.id.isNotBlank() && (mail || module == CampusModule.COURSES)
+    val hasDetail = selected.id.isNotBlank() && (mail || module == CampusModule.COURSES || module == CampusModule.TASKS)
     var revision by remember { mutableIntStateOf(0) }
     var page by remember { mutableStateOf<CampusPage?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -192,6 +197,9 @@ private fun safeFailure(e: Exception) = when (e) {
                 } else {
                     if (entry.title != selected.title) Label(entry.title, 14, weight = FontWeight.SemiBold, lines = 5)
                     if (entry.detail.isNotBlank()) Label(entry.detail, 14, lines = Int.MAX_VALUE)
+                    schoolTaskPage(entry)?.let { url ->
+                        Action("前往学校提交", { openUrl = url }, enabled = !demo)
+                    }
                 }
             }
         }
@@ -303,4 +311,35 @@ private fun safeFailure(e: Exception) = when (e) {
         if (path != null) Action("清除", { path = null; info = "" })
     }
     if (info.isNotBlank()) Label(info, 12, lines = 8)
+}
+
+
+@Composable private fun CardLogin(repo: CampusRepository, close: () -> Unit, authenticated: () -> Unit) {
+    val p = Theme.current
+    val scope = rememberCoroutineScope()
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = { if (!busy) { password = ""; close() } }, backgroundColor = p.surface,
+        title = { Label("校园卡认证", 17, weight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Label("请输入当前账号的独立校园卡口令。口令仅用于此次认证。", 13, p.secondary, lines = 3)
+                Input(password, { if (!busy) password = it }, "校园卡口令", Modifier.fillMaxWidth(), secret = true)
+                if (notice.isNotBlank()) Label(notice, 12, p.secondary, lines = 3)
+            }
+        },
+        dismissButton = { Action("取消", { password = ""; close() }, enabled = !busy) },
+        confirmButton = { Action(if (busy) "认证中…" else "确认认证", {
+            if (!busy) {
+                val secret = password.toCharArray()
+                password = ""; busy = true; notice = ""
+                scope.launch {
+                    try { withContext(Dispatchers.IO) { repo.loginCard(secret) }; authenticated() }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { notice = safeFailure(e) }
+                    finally { secret.fill('\u0000'); password = ""; busy = false }
+                }
+            }
+        }, primary = true, enabled = !busy && password.isNotEmpty()) })
 }

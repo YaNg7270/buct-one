@@ -20,6 +20,8 @@ import java.time.ZoneId
 
 class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
     private val http = CampusTransport(client)
+    private val card = CardActivity(client)
+    override fun loginCard(account: String, password: CharArray) = card.login(account, password)
     override fun list(module: CampusModule): List<CampusRow> = when (module) {
         CampusModule.COURSES, CampusModule.TASKS -> courses(module)
         CampusModule.MAIL -> inbox()
@@ -28,9 +30,9 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
         CampusModule.SPORTS, CampusModule.FITNESS -> sports(module)
         CampusModule.SECOND_CLASS -> secondClass(http)
         CampusModule.PRACTICE -> practice(http)
-        CampusModule.CARD -> throw CampusUnavailable("校园卡需要单独的持卡人认证，当前桌面端尚未接入")
-        CampusModule.ELECTRICITY -> throw CampusUnavailable("现有电费数据源未提供可核实的校方账户授权接口")
-        CampusModule.NETWORK_FEES -> throw CampusUnavailable("校园网费接口依赖明文自助服务，当前无法安全同步")
+        CampusModule.CARD -> card.transactions()
+        CampusModule.ELECTRICITY -> throw CampusUnavailable("电费查询需要学校核准的网关和宿舍绑定授权。现有第三方网关无法确认绑定，暂不能同步")
+        CampusModule.NETWORK_FEES -> networkStatus(http)
     }
 
     @Synchronized override fun detail(module: CampusModule, id: String): List<CampusRow> = when (module) {

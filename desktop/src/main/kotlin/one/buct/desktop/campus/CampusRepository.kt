@@ -28,6 +28,7 @@ interface CampusProvider {
     fun list(module: CampusModule): List<CampusRow>
     fun detail(module: CampusModule, id: String): List<CampusRow> = throw CampusUnavailable("该项目没有详情页")
     fun setMailRead(id: String, read: Boolean) { throw CampusUnavailable("当前数据源不支持更改已读状态") }
+    fun loginCard(account: String, password: CharArray) { throw CampusUnavailable("当前数据源不支持校园卡认证") }
     fun attachment(id: String, part: String, output: OutputStream, progress: (Long, Long?) -> Unit) {
         throw CampusUnavailable("当前数据源不支持附件下载")
     }
@@ -36,7 +37,7 @@ interface CampusProvider {
 class CampusUnavailable(message: String) : IOException(message)
 
 /** Each instance belongs to one authenticated account. Only display data enters the cache. */
-class CampusRepository(private val cacheRoot: Path, accountKey: String, private val provider: CampusProvider) {
+class CampusRepository(private val cacheRoot: Path, private val accountKey: String, private val provider: CampusProvider) {
     private val accountHash = digest(accountKey.also { require(it.isNotBlank()) })
     private val directory = cacheRoot.resolve("campus-v1").resolve(accountHash)
     private val demoRead = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
@@ -45,6 +46,12 @@ class CampusRepository(private val cacheRoot: Path, accountKey: String, private 
     fun refresh(module: CampusModule): CampusPage = update(module, "")
     fun loadDetail(module: CampusModule, id: String): CampusPage = read(module, validId(id))
     fun refreshDetail(module: CampusModule, id: String): CampusPage = update(module, validId(id))
+    fun loginCard(password: CharArray) {
+        try {
+            require(password.isNotEmpty())
+            if (provider !== DemoCampusProvider) provider.loginCard(accountKey, password)
+        } finally { password.fill(0.toChar()) }
+    }
     fun setMailRead(messageId: String, read: Boolean) {
         validId(messageId)
         if (provider === DemoCampusProvider) {

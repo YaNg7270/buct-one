@@ -24,6 +24,7 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
         hosts: Set<String>,
         authNavigation: Boolean = false,
         htmlRedirects: Boolean = true,
+        allowLoginForm: Boolean = false,
         allowedPath: (HttpUrl) -> Boolean = { true },
         stopAt: (HttpUrl) -> Boolean = { false }
     ): CampusResponse {
@@ -48,7 +49,7 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
                 val bytes = source.readByteArray()
                 val text = bytes.toString(body.contentType()?.charset() ?: Charsets.UTF_8)
                 val html = text.trimStart().startsWith("<")
-                if (url.host == CAS_HOST || (html && Jsoup.parse(text.take(12_000)).selectFirst("input[type=password],#login-page-flowkey") != null)) {
+                if (url.host == CAS_HOST || (!allowLoginForm && html && Jsoup.parse(text.take(12_000)).selectFirst("input[type=password],#login-page-flowkey") != null)) {
                     throw CampusUnavailable("登录已过期或需在学校完成额外身份验证")
                 }
                 if (authNavigation && htmlRedirects && html && text.length < 8192) {

@@ -15,7 +15,7 @@ import one.buct.desktop.identity.DesktopIdentity
 import one.buct.desktop.identity.LoginStep
 import org.jetbrains.skia.Image
 
-@Composable internal fun LoginView(identity:DesktopIdentity,logged:(String)->Unit,demo:()->Unit) {
+@Composable internal fun LoginView(identity:DesktopIdentity,logged:(String)->Unit,demo:()->Unit,graduate:()->Unit) {
     val p=Theme.current
     val scope=rememberCoroutineScope()
     var account by remember{mutableStateOf("")};var password by remember{mutableStateOf("")}
@@ -54,6 +54,11 @@ import org.jetbrains.skia.Image
             Label("校园工作台",32,weight=FontWeight.Bold)
             Label("在电脑上查看课表、成绩和作业，接续上次保存在本机的校园日程。",15,p.secondary,lines=4)
             Action("体验演示工作台",{identity.cancelLogin();demo()},enabled=!busy)
+            Action("进入研究生教务",{identity.cancelLogin();graduate()},enabled=!busy)
+            Action("使用学校网页与 Windows Hello",{
+                runCatching { one.buct.desktop.identity.OfficialSchoolPage.WINDOWS_HELLO.open() }
+                    .onFailure { error="无法打开系统浏览器" }
+            },enabled=!busy)
         }
         CardBox(Modifier.weight(1f).widthIn(max=430.dp).verticalScroll(rememberScrollState())){
             Label(if(step==null)"统一身份认证" else "身份验证",21,weight=FontWeight.SemiBold)
