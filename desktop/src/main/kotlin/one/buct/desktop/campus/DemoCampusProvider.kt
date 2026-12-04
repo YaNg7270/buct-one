@@ -1,0 +1,44 @@
+package one.buct.desktop.campus
+
+import java.io.OutputStream
+
+/** Synthetic records only. Demo never opens an account's transport or cache. */
+object DemoCampusProvider : CampusProvider {
+    override fun list(module: CampusModule): List<CampusRow> = when (module) {
+        CampusModule.COURSES -> listOf(CampusRow("示例工程基础", "在线课程", "demo-course"))
+        CampusModule.TASKS -> listOf(CampusRow("示例工程基础", "有待提交作业", "demo-homework"))
+        CampusModule.MAIL -> listOf(CampusRow("实验室开放日", "未读 · 示例实验中心 · 12 月 4 日", "demo-message"),
+            CampusRow("图书预约到馆通知", "已读 · 示例图书馆 · 12 月 3 日", "demo-library"),
+            CampusRow("课程设计分组安排", "未读 · 示例教研室 · 12 月 2 日", "demo-project"),
+            CampusRow("校园冬季运动会", "已读 · 示例体育部 · 12 月 1 日", "demo-sports"))
+        CampusModule.NOTICES -> listOf(CampusRow("示例调课通知", "周三课程移至周四"))
+        CampusModule.LIBRARY -> listOf(CampusRow("工程方法入门", "示例借阅 · 12 月 28 日归还"))
+        CampusModule.CALENDAR -> listOf(CampusRow("秋季学期", "示例教学周 · 第 12 周"))
+        CampusModule.SPORTS -> listOf(CampusRow("体育基础", "秋季 · 88 分"))
+        CampusModule.FITNESS -> listOf(CampusRow("肺活量", "示例体测 · 良好"))
+        CampusModule.SECOND_CLASS -> listOf(CampusRow("志愿服务", "示例积分 · 2 分"))
+        CampusModule.PRACTICE -> listOf(CampusRow("工程实践讲座", "示例报名记录"))
+        CampusModule.CARD -> listOf(CampusRow("校园卡余额", "示例金额 · 50.00 元"))
+        CampusModule.ELECTRICITY -> listOf(CampusRow("宿舍余电", "示例读数 · 42 度"))
+        CampusModule.NETWORK_FEES -> listOf(CampusRow("校园网余额", "示例金额 · 25.00 元"))
+    }
+
+    override fun detail(module: CampusModule, id: String) = when {
+        module == CampusModule.MAIL && id == "demo-message" -> listOf(CampusRow("实验室开放日", "这是一封用于演示的邮件。"),
+            CampusRow("活动安排.txt", "示例附件", attachmentPart = "2", suggestedFileName = "活动安排.txt"))
+        module == CampusModule.MAIL && id == "demo-library" -> listOf(CampusRow("图书预约到馆通知", "预约图书已送达示例馆藏点，请在五个工作日内领取。"))
+        module == CampusModule.MAIL && id == "demo-project" -> listOf(CampusRow("课程设计分组安排", "本周课程设计将在示例教室分组进行，请携带草稿。"))
+        module == CampusModule.MAIL && id == "demo-sports" -> listOf(CampusRow("校园冬季运动会", "演示运动会于周五下午在示例场地举行。"))
+        module == CampusModule.COURSES && id == "demo-course" -> listOf(CampusRow("第一单元", "课程介绍"))
+        module == CampusModule.TASKS && id == "demo-homework" -> listOf(CampusRow("实验预习报告", "示例任务 · 待提交"))
+        else -> emptyList()
+    }
+
+    override fun attachment(id: String, part: String, output: OutputStream, progress: (Long, Long?) -> Unit) {
+        require(id == "demo-message" && part == "2")
+        val payload = "示例活动安排：九点集合。".toByteArray()
+        progress(0, payload.size.toLong())
+        output.write(payload)
+        progress(payload.size.toLong(), payload.size.toLong())
+    }
+}

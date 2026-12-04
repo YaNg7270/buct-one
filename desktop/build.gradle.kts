@@ -13,12 +13,18 @@ val sharedSources = tasks.register<Sync>("syncSharedSources") {
     from("../app/src/main/java") {
         include("com/buct/course/academic/AcademicStudyModels.kt")
         include("com/buct/course/model/SchoolConfig.java")
+        include("com/buct/course/model/BuctGpaScale.kt")
+        include("com/buct/course/importer/TaskTableParser.kt")
+        include("com/buct/course/model/CustomExam.kt")
+        include("com/buct/course/schedule/ScheduleDomain.kt")
         include("com/buct/one/data/model/*.kt")
         include("com/buct/one/data/source/theol/TheolParser.kt")
         include("com/buct/one/data/source/mail/MailParser.kt")
         include("com/buct/one/data/source/portal/PortalParser.kt")
         include("com/buct/one/data/source/jwnotice/JwNoticeParser.kt")
         include("com/buct/one/data/source/tygl/TyglParser.kt")
+        include("com/buct/one/data/source/scs/ScsParser.kt")
+        include("com/buct/one/data/source/sjcx/SjcxParser.kt")
     }
     into(layout.buildDirectory.dir("generated/shared"))
 }
@@ -36,6 +42,7 @@ dependencies {
     implementation("org.bouncycastle:bcprov-jdk18on:1.85")
     testImplementation(kotlin("test-junit"))
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
 }
 
 compose.desktop {
