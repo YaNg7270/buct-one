@@ -35,6 +35,9 @@ import java.util.UUID
     var term by remember{mutableStateOf(Term.today())}
     var tasks by remember{mutableStateOf(emptyList<LocalTask>())}
     var schedule by remember(term){mutableStateOf<List<AcademicScheduleEntry>?>(null)}
+    var personal by remember(term){mutableStateOf(emptyList<AcademicScheduleEntry>())}
+    var editPersonal by remember {mutableStateOf(false)}
+    val displaySchedule=if(schedule==null && personal.isEmpty()) null else schedule.orEmpty()+personal
     var grades by remember(term){mutableStateOf<List<AcademicGrade>?>(null)}
     var monday by remember(term){mutableStateOf<LocalDate?>(null)}
     var dueForm by remember{mutableStateOf(false)}
@@ -49,6 +52,7 @@ import java.util.UUID
     val date=LocalDate.now(campusZone)
     var week by remember(term){mutableIntStateOf(1)}
     LaunchedEffect(store){runCatching {withContext(Dispatchers.IO){store.tasks()}}.onSuccess{tasks=it}.onFailure{message="本机待办读取失败，请检查 Windows 用户与数据权限"}}
+    LaunchedEffect(store,term){runCatching{withContext(Dispatchers.IO){store.schedule(term,true).orEmpty()}}.onSuccess{personal=it}.onFailure{message="未能读取本机自定义课程"}}
     LaunchedEffect(term,refreshId){
         val selected=term
         syncing=false
@@ -70,10 +74,10 @@ import java.util.UUID
             message=if(errors.isEmpty())"课表和成绩已同步" else errors.joinToString("  ·  ")
         }finally{syncing=false}
     }
-    fun persist(next:List<LocalTask>){
-        runCatching {store.saveTasks(next)}.onSuccess{tasks=next}.onFailure{message="保存失败，请检查磁盘空间"}
-    }
-    val todayCourses=schedule.orEmpty().filter{it.day==date.dayOfWeek.value && com.buct.course.schedule.ScheduleWeeks.parse(it.weeks).visibleIn(week)}.sortedBy{it.startPeriod}
+    fun persist(next:List<LocalTask>):Boolean =
+        runCatching {store.saveTasks(next)}.onSuccess{tasks=next}.onFailure{message="保存失败，请检查磁盘空间"}.isSuccess
+    val todayWeek=monday?.let{Math.floorDiv(ChronoUnit.DAYS.between(it,date),7L).toInt()+1}
+    val todayCourses=displaySchedule.orEmpty().filter{it.day==date.dayOfWeek.value && todayWeek!=null && com.buct.course.schedule.ScheduleWeeks.parse(it.weeks).visibleIn(todayWeek)}.sortedBy{it.startPeriod}
     val next=todayCourses.firstOrNull{periodEnds.getOrNull(it.endPeriod-1)?.let(LocalTime::parse)?.isAfter(LocalTime.now(campusZone))==true}
     LaunchedEffect(next,tasks,monday,week){
         val event=if(monday!=null && next!=null) "${next.name} · ${next.location}" else tasks.filter{!it.done}.minByOrNull{it.due}?.let{"${it.title}  ·  ${it.due}"}?:"暂无待办事项"
@@ -115,9 +119,9 @@ import java.util.UUID
                 val animate=if(QuietMotion.current)0 else 140
                 Crossfade(targetState=view,animationSpec=tween(animate),modifier=Modifier.weight(1f)){screen->
                     when(screen){
-                        View.HOME->Dashboard(wide,schedule,grades,tasks,week,date,monday,next,{view=it},{dueForm=true},openMini,
+                        View.HOME->Dashboard(wide,displaySchedule,grades,tasks,week,date,monday,next,{view=it},{dueForm=true},openMini,
                             toggle={id->persist(tasks.map{if(it.id==id)it.copy(done=!it.done) else it})})
-                        View.SCHEDULE->ScheduleView(schedule,week,{week=it},monday,{weekForm=true},wide,{text->message=text})
+                        View.SCHEDULE->ScheduleView(displaySchedule,week,{week=it},monday,{weekForm=true},wide,{text->message=text},{editPersonal=true})
                         View.GRADES->GradesView(grades)
                         View.TASKS->TasksView(tasks,repo,{dueForm=true},{id->persist(tasks.map{if(it.id==id)it.copy(done=!it.done)else it})},
                             importTasks={added->persist((tasks+added).distinctBy{it.id})},notify={message=it})
@@ -129,7 +133,8 @@ import java.util.UUID
             }
         }
     }
-    if(dueForm)TaskDialog({dueForm=false}){title,due->persist(tasks+LocalTask(UUID.randomUUID().toString(),title,due));dueForm=false}
+    if(dueForm)TaskDialog({dueForm=false}){title,due->if(persist(tasks+LocalTask(UUID.randomUUID().toString(),title,due)))dueForm=false}
+    if(editPersonal)PersonalCourses(personal,{editPersonal=false}){rows->store.saveSchedule(term,rows,true);personal=rows}
     if(termForm)TermDialog(term,{termForm=false}){term=it;termForm=false}
     if(weekForm)DateDialog("第一教学周的周一",monday?:date.with(java.time.DayOfWeek.MONDAY),{weekForm=false}){d->
         require(d.dayOfWeek==java.time.DayOfWeek.MONDAY){"请选择周一"};store.setFirstMonday(term,d);monday=d;week=(ChronoUnit.DAYS.between(d,date)/7+1).toInt().coerceIn(1,25);weekForm=false

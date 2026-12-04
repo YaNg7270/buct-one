@@ -158,20 +158,24 @@ private fun safeFailure(e: Exception) = when (e) {
     val p = Theme.current
     val scope = rememberCoroutineScope()
     val mail = module == CampusModule.MAIL
-    val hasDetail = selected.id.isNotBlank() && (mail || module == CampusModule.COURSES || module == CampusModule.TASKS)
-    var revision by remember { mutableIntStateOf(0) }
-    var page by remember { mutableStateOf<CampusPage?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    val course = module == CampusModule.COURSES
+    val hasDetail = selected.id.isNotBlank() && (mail || course || module == CampusModule.TASKS)
+    var directories by remember { mutableStateOf(emptyList<CampusRow>()) }
+    val current = directories.lastOrNull() ?: selected
+    val detailId = current.id
+    var revision by remember(detailId) { mutableIntStateOf(0) }
+    var page by remember(detailId) { mutableStateOf<CampusPage?>(null) }
+    var busy by remember(detailId) { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
     var readChange by remember { mutableStateOf<Boolean?>(null) }
     var openUrl by remember { mutableStateOf<URI?>(null) }
-    var feedback by remember { mutableStateOf("") }
-    LaunchedEffect(revision) {
+    var feedback by remember(detailId) { mutableStateOf("") }
+    LaunchedEffect(detailId, revision) {
         if (!hasDetail) return@LaunchedEffect
         busy = true
         try {
             page = withContext(Dispatchers.IO) {
-                if (revision == 0) repo.loadDetail(module, selected.id) else repo.refreshDetail(module, selected.id)
+                if (revision > 0) repo.refreshDetail(module, detailId) else repo.loadDetail(module, detailId)
             }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { feedback = safeFailure(e) }
@@ -189,12 +193,29 @@ private fun safeFailure(e: Exception) = when (e) {
                     Action(if (read) "标为已读" else "标为未读", { readChange = read }, enabled = !working)
                 }
             }
+            if (course && directories.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Action("返回上一级", { directories = directories.dropLast(1) })
+                    Label(directories.joinToString(" / ") { it.title }, 12, p.secondary, lines = 2)
+                }
+            }
             Divider(color = p.border)
             page?.notice?.takeIf(String::isNotBlank)?.let { Label(it, 12, p.secondary) }
             if (page?.origin == CampusOrigin.NEVER) Empty("此记录尚无本机详情，点击同步可读取。")
+            if (course && page?.origin in setOf(CampusOrigin.LIVE, CampusOrigin.CACHED, CampusOrigin.DEMO) &&
+                page?.rows?.isEmpty() == true) Empty("此目录没有资料")
             for (entry in page?.rows.orEmpty()) {
-                if (entry.attachmentPart.isNotBlank() && mail) {
-                    key(entry.attachmentPart) { MailAttachment(repo, selected.id, entry) }
+                if (entry.attachmentPart.isNotBlank() && (mail || course)) {
+                    key(detailId, entry.attachmentPart) { DownloadPanel(repo, module, detailId, entry) }
+                } else if (course && entry.id.isNotBlank()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Label(entry.title, 14, weight = FontWeight.SemiBold)
+                            if (entry.detail.isNotBlank()) Label(entry.detail, 12, p.secondary)
+                        }
+                        Action("打开目录", { directories = directories + entry },
+                            enabled = entry.id != selected.id && directories.none { it.id == entry.id })
+                    }
                 } else {
                     if (entry.title != selected.title) Label(entry.title, 14, weight = FontWeight.SemiBold, lines = 5)
                     if (entry.detail.isNotBlank()) Label(entry.detail, 14, lines = Int.MAX_VALUE)
@@ -237,12 +258,15 @@ private fun safeFailure(e: Exception) = when (e) {
     } }
 }
 
-@Composable private fun MailAttachment(repo: CampusRepository, messageId: String, entry: CampusRow) {
+@Composable private fun DownloadPanel(repo: CampusRepository, module: CampusModule, detailId: String, entry: CampusRow) {
     val p = Theme.current
     val scope = rememberCoroutineScope()
     var destination by remember { mutableStateOf<Path?>(null) }
     var existed by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
+    var cancelling by remember { mutableStateOf(false) }
+    val cancelRequested = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val course = module == CampusModule.COURSES
     var bytes by remember { mutableLongStateOf(0L) }
     var total by remember { mutableStateOf<Long?>(null) }
     var feedback by remember { mutableStateOf("") }
@@ -250,7 +274,7 @@ private fun safeFailure(e: Exception) = when (e) {
         Label(entry.title, 14, weight = FontWeight.SemiBold, lines = 3)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Label(entry.detail, 12, p.secondary, modifier = Modifier.weight(1f))
-            Action("另存附件", {
+            Action(if (course) "保存资料" else "另存附件", {
                 val target = chooseFile(entry.suggestedFileName.ifBlank { "attachment" })
                 if (target != null) scope.launch { existed = withContext(Dispatchers.IO) { Files.exists(target) }; destination = target }
             }, enabled = !working)
@@ -259,26 +283,39 @@ private fun safeFailure(e: Exception) = when (e) {
             val max = total
             if (max != null && max > 0) LinearProgressIndicator((bytes.toDouble() / max).coerceIn(0.0, 1.0).toFloat(), Modifier.fillMaxWidth(), color = p.accent)
             else LinearProgressIndicator(Modifier.fillMaxWidth(), color = p.accent)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Label(if (max != null) "$bytes / $max 字节" else "已接收 $bytes 字节", 12, p.secondary, modifier = Modifier.weight(1f))
+                Action(if (cancelling) "正在取消…" else "取消下载", {
+                    cancelRequested.set(true)
+                    cancelling = true
+                }, enabled = !cancelling)
+            }
         }
         if (feedback.isNotBlank()) Label(feedback, 12, p.secondary)
     }
     destination?.let { target ->
-        ServiceConfirm(if (existed) "覆盖已有文件" else "保存附件", target.toString(),
+        ServiceConfirm(if (existed) "覆盖已有文件" else if (course) "保存课程资料" else "保存附件", target.toString(),
             if (existed) "确认覆盖" else "确认保存", { destination = null }) {
-            destination = null; working = true; bytes = 0; total = null; feedback = "正在接收附件"
+            destination = null; working = true; cancelling = false; cancelRequested.set(false)
+            bytes = 0; total = null; feedback = "正在接收文件"
             scope.launch {
                 val job = currentCoroutineContext().job
                 try {
                     withContext(Dispatchers.IO) {
-                        repo.downloadMailAttachment(messageId, entry.attachmentPart, target, existed) { n, t ->
+                        val progress: (Long, Long?) -> Unit = { n, t ->
                             job.ensureActive()
+                            if (cancelRequested.get()) throw CancellationException("用户取消保存")
                             bytes = n; total = t
                         }
+                        if (course) repo.downloadCourseResource(detailId, entry.attachmentPart, target, existed, progress)
+                        else repo.downloadMailAttachment(detailId, entry.attachmentPart, target, existed, progress)
                     }
                     feedback = "已保存至 ${target.fileName}"
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { feedback = safeFailure(e) }
-                finally { working = false }
+                } catch (e: CancellationException) {
+                    if (!job.isActive) throw e
+                    feedback = "已取消保存"
+                } catch (e: Exception) { feedback = safeFailure(e) }
+                finally { working = false; cancelling = false }
             }
         }
     }

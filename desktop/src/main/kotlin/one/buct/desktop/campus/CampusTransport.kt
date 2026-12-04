@@ -6,6 +6,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
 import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CharacterCodingException
 
 internal const val CAS_HOST = "sidportal.buct.edu.cn"
 internal data class CampusResponse(val url: HttpUrl, val text: String)
@@ -47,7 +50,7 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
                 val source = body.source()
                 if (body.contentLength() > MAX_BYTES || source.request(MAX_BYTES + 1)) throw CampusUnavailable("学校响应超过大小限制")
                 val bytes = source.readByteArray()
-                val text = bytes.toString(body.contentType()?.charset() ?: Charsets.UTF_8)
+                val text = decode(bytes, body.contentType()?.charset())
                 val html = text.trimStart().startsWith("<")
                 if (url.host == CAS_HOST || (!allowLoginForm && html && Jsoup.parse(text.take(12_000)).selectFirst("input[type=password],#login-page-flowkey") != null)) {
                     throw CampusUnavailable("登录已过期或需在学校完成额外身份验证")
@@ -73,9 +76,19 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
 
     fun downloadMail(url: HttpUrl, output: OutputStream, progress: (Long, Long?) -> Unit) {
         require(url.isHttps && url.host == "mailh.qiye.163.com" && url.port == 443 && url.encodedPath == "/js6/s")
-        client.newCall(Request.Builder().url(url).header("Referer", "https://mailh.qiye.163.com/static/sirius-web/").build())
+        transfer(Request.Builder().url(url).header("Referer", "https://mailh.qiye.163.com/static/sirius-web/").build(), output, progress)
+    }
+
+    fun downloadCourse(url: HttpUrl, referer: HttpUrl, output: OutputStream, progress: (Long, Long?) -> Unit) {
+        require(url.isHttps && url.host == "course.buct.edu.cn" && url.port == 443 && url.encodedPath == "/meol/common/script/download.jsp")
+        require(referer.host == url.host && referer.isHttps && referer.port == 443)
+        transfer(Request.Builder().url(url).header("Referer", referer.toString()).build(), output, progress)
+    }
+
+    private fun transfer(request: Request, output: OutputStream, progress: (Long, Long?) -> Unit) {
+        client.newCall(request)
             .execute().use { response ->
-                if (!response.isSuccessful) throw CampusUnavailable("学校邮箱未能返回附件")
+                if (!response.isSuccessful) throw CampusUnavailable("学校服务未能返回文件")
                 val body = response.body ?: throw CampusUnavailable("附件响应缺少内容")
                 val type = body.contentType()
                 val disposition = response.header("Content-Disposition").orEmpty()
@@ -102,5 +115,15 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
     companion object {
         private const val MAX_BYTES = 4L * 1024 * 1024
         private val HTML_REDIRECT = Regex("""(?:window\.)?location(?:\.href)?\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
+        private val META_CHARSET = Regex("""<meta\b[^>]*?charset\s*=\s*['"]?([A-Za-z0-9._-]+)""", RegexOption.IGNORE_CASE)
+
+        private fun decode(bytes: ByteArray, declared: Charset?): String {
+            val ascii = String(bytes, 0, minOf(bytes.size, 2048), Charsets.ISO_8859_1)
+            val meta = META_CHARSET.find(ascii)?.groupValues?.get(1)?.let { runCatching { Charset.forName(it) }.getOrNull() }
+            val charset = declared ?: meta
+            if (charset != null) return bytes.toString(charset)
+            return try { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString() }
+            catch (e: CharacterCodingException) { bytes.toString(Charset.forName("GB18030")) }
+        }
     }
 }

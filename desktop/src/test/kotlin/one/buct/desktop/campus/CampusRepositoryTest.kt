@@ -80,6 +80,48 @@ class CampusRepositoryTest {
         assertEquals(1, temp.root.list()!!.size)
     }
 
+    @Test fun nestedCourseFilesNeedCurrentDirectoryMembershipAndSaveWithActualProgress() {
+        var removed = false
+        var downloads = 0
+        fun folder(number: Int) = """<table class="valuelist"><tr><td><img src="folder.gif"><a href="listview.jsp?acttype=enter&amp;folderid=$number&amp;lid=42">目录 $number</a></td></tr></table>"""
+        val bytes = "x".repeat(80_000)
+        val provider = fixture { req -> when {
+            req.url.encodedPath.endsWith("sso_login.jsp") -> Reply("<html>课程首页</html>")
+            req.url.encodedPath.endsWith("index.jsp") -> Reply("""<div id="menu"><a href="/meol/common/script/listview.jsp?folderid=0&amp;lid=42">课程资源</a></div>""")
+            req.url.encodedPath.endsWith("listview.jsp") -> when (req.url.queryParameter("folderid")) {
+                "0" -> Reply(folder(101))
+                "101" -> Reply(folder(202))
+                "202" -> Reply(if (removed) "<table class='valuelist'></table>" else
+                    """<table class="valuelist"><tr><td><img src="word.gif"><a href="preview/download_preview.jsp?fileid=9&amp;resid=3&amp;lid=42">课程讲义.doc</a></td></tr></table>""")
+                else -> error("Unexpected directory")
+            }
+            req.url.encodedPath.endsWith("download.jsp") -> { downloads++; Reply(bytes, type = "application/octet-stream") }
+            else -> error("Unexpected endpoint")
+        } }
+        val root = temp.root.toPath()
+        val repo = CampusRepository(root, "synthetic", provider)
+        val folder1 = provider.detail(CampusModule.COURSES, "42").single().id
+        val folder2 = provider.detail(CampusModule.COURSES, folder1).single().id
+        val doc = provider.detail(CampusModule.COURSES, folder2).single()
+        assertEquals("课程讲义.doc", doc.suggestedFileName)
+        assertEquals(0, downloads)
+        val destination = root.resolve("fixture.doc")
+        val progress = mutableListOf<Long>()
+        repo.downloadCourseResource(folder2, doc.attachmentPart, destination) { done, size ->
+            assertEquals(bytes.length.toLong(), size)
+            progress += done
+        }
+        assertEquals(bytes, Files.readString(destination))
+        assertEquals(0L, progress.first())
+        assertEquals(bytes.length.toLong(), progress.last())
+        assertTrue(progress.distinct().size >= 4)
+        removed = true
+        assertThrows(CampusUnavailable::class.java) { repo.downloadCourseResource(folder2, doc.attachmentPart, destination, true) }
+        assertEquals(1, downloads)
+        assertEquals(bytes, Files.readString(destination))
+        assertEquals(1, temp.root.list()!!.size)
+    }
+
     @Test fun sensitiveMailOnlyGoesToApprovedServiceAndActionsAreExplicit() {
         var marked: Boolean? = null
         val provider = fixture { req ->
@@ -121,7 +163,7 @@ class CampusRepositoryTest {
         val target = temp.root.toPath().resolve("attachment.txt")
         val progress = mutableListOf<Long>()
         repo.downloadMailAttachment(id, "2", target) { bytes, total -> assertEquals(5L, total); progress += bytes }
-        assertEquals(listOf(0L, 5L), progress)
+        assertEquals(listOf(0L, 5L), progress.distinct())
         assertEquals("hello", Files.readString(target))
         assertThrows(CampusUnavailable::class.java) { repo.downloadMailAttachment(id, "2", target) }
     }

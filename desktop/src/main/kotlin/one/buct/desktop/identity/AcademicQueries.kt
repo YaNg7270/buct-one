@@ -60,7 +60,8 @@ internal class AcademicQueries(private val client: OkHttpClient) {
                 all += AcademicGrade(name, row.field("zcjstr", "cj", "zcj", "CJ"), row.field("xf", "XF"),
                     row.field("jd", "xfjd", "JD"), row.field("kcsx", "kcxzmc", "kcxz", "kclbmc"),
                     AcademicTerm.of(year, semester).id, row.field("kch", "kch_id"), row.field("kkbmmc", "jgmc"),
-                    row.field("jxb_id", "jx0404id"))
+                    row.field("jxb_id", "jx0404id"),
+                    listOf(row.field("ksxzmc","ksxz"),row.field("cjbs")).filter(String::isNotBlank).joinToString(" · "))
             }
             val totalPages = data.optInt("totalPage", -1)
             if (totalPages <= page) return all

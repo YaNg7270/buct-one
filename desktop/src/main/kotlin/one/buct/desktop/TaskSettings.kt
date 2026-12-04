@@ -16,7 +16,7 @@ import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
 
 @Composable internal fun TasksView(tasks:List<LocalTask>,repo:CampusRepository,add:()->Unit,toggle:(String)->Unit,
-    importTasks:(List<LocalTask>)->Unit,notify:(String)->Unit){
+    importTasks:(List<LocalTask>)->Boolean,notify:(String)->Unit){
     val scope=rememberCoroutineScope()
     var panel by remember{mutableStateOf(false)}
     var hideDone by remember{mutableStateOf(false)}
@@ -64,7 +64,7 @@ import javax.swing.filechooser.FileNameExtensionFilter
             text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
                 Label("可新增 $newCount 条；相同导入记录将自动跳过。")
                 items.forEach{Label("${it.due}   ${it.title}",12,Theme.current.secondary)}
-            }},confirmButton={TextButton(onClick={importTasks(items);pending=null;notify("已导入 $newCount 条本机待办")}){Text("确认导入")}},
+            }},confirmButton={TextButton(onClick={if(importTasks(items)){pending=null;notify("已导入 $newCount 条本机待办")}}){Text("确认导入")}},
             dismissButton={TextButton(onClick={pending=null}){Text("取消")}})
     }
 }

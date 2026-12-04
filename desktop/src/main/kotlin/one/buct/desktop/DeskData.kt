@@ -2,7 +2,6 @@ package one.buct.desktop
 
 import com.buct.course.academic.AcademicGrade
 import com.buct.course.academic.AcademicScheduleEntry
-import com.buct.course.model.BuctGpaScale
 import com.buct.course.schedule.ScheduleIdentity
 import com.buct.course.schedule.ScheduleWeeks
 import one.buct.desktop.identity.WindowsDataProtection
@@ -57,13 +56,13 @@ internal class DeskStore(root: Path, account: String, val demo: Boolean = false)
         val decoded = if (demo) bytes else WindowsDataProtection.unprotect(bytes)
         return try { JSONObject(decoded.toString(Charsets.UTF_8)) } finally { decoded.fill(0) }
     }
-    fun saveSchedule(term: Term, data: List<AcademicScheduleEntry>) {
+    fun saveSchedule(term: Term, data: List<AcademicScheduleEntry>, custom:Boolean=false) {
         val rows = JSONArray()
         for (c in data) rows.put(JSONArray(listOf(c.name,c.teacher,c.location,c.day,c.startPeriod,c.endPeriod,c.weeks,c.sourceId)))
-        save("schedule-${term.key}.dat", JSONObject().put("rows",rows))
+        save("${if(custom) "personal" else "schedule"}-${term.key}.dat", JSONObject().put("rows",rows))
     }
-    fun schedule(term: Term): List<AcademicScheduleEntry>? {
-        val rows = read("schedule-${term.key}.dat")?.getJSONArray("rows") ?: return null
+    fun schedule(term: Term, custom:Boolean=false): List<AcademicScheduleEntry>? {
+        val rows = read("${if(custom) "personal" else "schedule"}-${term.key}.dat")?.getJSONArray("rows") ?: return null
         return List(rows.length()) { i -> rows.getJSONArray(i).let { r ->
             AcademicScheduleEntry(r.getString(0),r.getString(1),r.getString(2),r.getInt(3),r.getInt(4),r.getInt(5),r.getString(6),r.optString(7))
         } }
@@ -112,18 +111,7 @@ internal object Demo {
     }
 }
 
-internal fun weightedGpa(grades: List<AcademicGrade>): Double? {
-    var credits = 0.0
-    var points = 0.0
-    for (g in grades) {
-        if (BuctGpaScale.isPassFailGrade(g.score)) continue
-        val weight = g.credits.toDoubleOrNull()?.takeIf { it > 0 && it.isFinite() } ?: continue
-        val gp = g.gradePoint.toDoubleOrNull()?.takeIf { it.isFinite() } ?: BuctGpaScale.gradePointFromScore(g.score) ?: continue
-        credits += weight
-        points += gp * weight
-    }
-    return if (credits > 0) points / credits else null
-}
+internal fun weightedGpa(grades: List<AcademicGrade>): Double? = gradeBasis(grades).average
 
 internal fun exportCalendar(courses: List<AcademicScheduleEntry>, start: LocalDate): String {
     require(start.dayOfWeek == DayOfWeek.MONDAY) { "请选择第一教学周的周一" }

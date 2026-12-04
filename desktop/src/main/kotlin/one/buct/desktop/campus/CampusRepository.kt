@@ -32,6 +32,9 @@ interface CampusProvider {
     fun attachment(id: String, part: String, output: OutputStream, progress: (Long, Long?) -> Unit) {
         throw CampusUnavailable("当前数据源不支持附件下载")
     }
+    fun courseResource(parent: String, id: String, output: OutputStream, progress: (Long, Long?) -> Unit) {
+        throw CampusUnavailable("当前数据源不支持课程文件下载")
+    }
 }
 
 class CampusUnavailable(message: String) : IOException(message)
@@ -66,11 +69,35 @@ class CampusRepository(private val cacheRoot: Path, private val accountKey: Stri
     ) {
         validId(messageId)
         validId(partId)
+        saveFile(destination, allowReplace, onProgress) { output, progress -> provider.attachment(messageId, partId, output, progress) }
+    }
+    fun downloadCourseResource(
+        parentDetailId: String, resourceId: String, destination: Path, allowReplace: Boolean = false,
+        onProgress: (Long, Long?) -> Unit = { _, _ -> }
+    ) {
+        validId(parentDetailId)
+        validId(resourceId)
+        saveFile(destination, allowReplace, onProgress) { output, progress -> provider.courseResource(parentDetailId, resourceId, output, progress) }
+    }
+
+    private fun saveFile(
+        destination: Path, allowReplace: Boolean, onProgress: (Long, Long?) -> Unit,
+        transfer: (OutputStream, (Long, Long?) -> Unit) -> Unit
+    ) {
         val target = destination.toAbsolutePath().normalize()
         if (!allowReplace && Files.exists(target)) throw CampusUnavailable("同名文件已存在，请重新选择或确认覆盖")
         val temp = Files.createTempFile(target.parent, ".buct-attachment-", ".part")
         try {
-            Files.newOutputStream(temp).use { provider.attachment(messageId, partId, it, onProgress) }
+            var received = 0L
+            var total: Long? = null
+            Files.newOutputStream(temp).use { output ->
+                transfer(output) { current, expected ->
+                    received = current
+                    total = expected
+                    onProgress(current, expected)
+                }
+            }
+            onProgress(received, total)
             if (!allowReplace) Files.move(temp, target)
             else try { Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING) }
             catch (e: AtomicMoveNotSupportedException) { Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING) }

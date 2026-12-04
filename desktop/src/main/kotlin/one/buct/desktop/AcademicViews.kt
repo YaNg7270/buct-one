@@ -96,7 +96,7 @@ internal val weekdays=listOf("一","二","三","四","五","六","日")
     }
 }
 
-@Composable internal fun ScheduleView(courses:List<AcademicScheduleEntry>?,week:Int,setWeek:(Int)->Unit,monday:LocalDate?,setMonday:()->Unit,wide:Boolean,report:(String)->Unit){
+@Composable internal fun ScheduleView(courses:List<AcademicScheduleEntry>?,week:Int,setWeek:(Int)->Unit,monday:LocalDate?,setMonday:()->Unit,wide:Boolean,report:(String)->Unit,edit:()->Unit){
     val p=Theme.current
     var allDays by remember{mutableStateOf(true)}
     var selected by remember(week,courses){mutableStateOf<AcademicScheduleEntry?>(null)}
@@ -104,7 +104,7 @@ internal val weekdays=listOf("一","二","三","四","五","六","日")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
             Action("‹",{setWeek(week-1)},enabled=week>1);Label("第 $week 周",17,weight=FontWeight.Bold);Action("›",{setWeek(week+1)},enabled=week<25)
-            Spacer(Modifier.weight(1f));Action(if(allDays)"显示工作日" else "显示全周",{allDays=!allDays});Action("校准日期",setMonday)
+            Spacer(Modifier.weight(1f));Action(if(allDays)"工作日" else "全周",{allDays=!allDays});Action("自定义课程",edit);Action("校准日期",setMonday)
             Action("导出 ICS",{
                 if(monday==null){report("请先设置第一教学周的周一");return@Action}
                 val chooser=JFileChooser().apply{selectedFile=java.io.File("北化课表.ics")}
@@ -172,6 +172,7 @@ internal val weekdays=listOf("一","二","三","四","五","六","日")
                 }
             }
         }
+        GradePlanning(data)
         CardBox(Modifier.fillMaxWidth()){
             Section("成绩明细");Input(search,{search=it},"搜索课程或课程代码",Modifier.fillMaxWidth())
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){(listOf("全部")+data.map{it.type}.filter{it.isNotBlank()}.distinct().take(6)).forEach{t->Action(t,{filter=t},primary=t==filter)}}

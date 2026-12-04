@@ -29,14 +29,33 @@ object DemoCampusProvider : CampusProvider {
         module == CampusModule.MAIL && id == "demo-library" -> listOf(CampusRow("图书预约到馆通知", "预约图书已送达示例馆藏点，请在五个工作日内领取。"))
         module == CampusModule.MAIL && id == "demo-project" -> listOf(CampusRow("课程设计分组安排", "本周课程设计将在示例教室分组进行，请携带草稿。"))
         module == CampusModule.MAIL && id == "demo-sports" -> listOf(CampusRow("校园冬季运动会", "演示运动会于周五下午在示例场地举行。"))
-        module == CampusModule.COURSES && id == "demo-course" -> listOf(CampusRow("第一单元", "课程介绍"))
+        module == CampusModule.COURSES && id == "demo-course" -> listOf(CampusRow("第一单元", "课程介绍"),
+            CampusRow("实验资料", "目录", "demo-course:resources"))
+        module == CampusModule.COURSES && id == "demo-course:resources" -> listOf(
+            CampusRow("参考资料", "目录", "demo-course:resources:references"),
+            CampusRow("实验安排.txt", "示例课程文件", attachmentPart = "demo-plan", suggestedFileName = "实验安排.txt"))
+        module == CampusModule.COURSES && id == "demo-course:resources:references" -> listOf(
+            CampusRow("参考清单.txt", "示例课程文件", attachmentPart = "demo-list", suggestedFileName = "参考清单.txt"))
         module == CampusModule.TASKS && id == "demo-homework" -> listOf(CampusRow("实验预习报告", "示例任务 · 待提交"))
         else -> emptyList()
     }
 
     override fun attachment(id: String, part: String, output: OutputStream, progress: (Long, Long?) -> Unit) {
         require(id == "demo-message" && part == "2")
-        val payload = "示例活动安排：九点集合。".toByteArray()
+        writeText("示例活动安排：九点集合。", output, progress)
+    }
+
+    override fun courseResource(parent: String, id: String, output: OutputStream, progress: (Long, Long?) -> Unit) {
+        val text = when (parent to id) {
+            "demo-course:resources" to "demo-plan" -> "示例实验安排。第一周完成预习，第二周进行实验。"
+            "demo-course:resources:references" to "demo-list" -> "示例参考资料。第一章：实验安全与记录。"
+            else -> throw CampusUnavailable("该目录内没有所选文件")
+        }
+        writeText(text, output, progress)
+    }
+
+    private fun writeText(text: String, output: OutputStream, progress: (Long, Long?) -> Unit) {
+        val payload = text.toByteArray()
         progress(0, payload.size.toLong())
         output.write(payload)
         progress(payload.size.toLong(), payload.size.toLong())
