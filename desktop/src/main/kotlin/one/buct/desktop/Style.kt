@@ -76,15 +76,15 @@ internal fun palette(dark: Boolean): Palette = if (dark) {
 } else {
     // Crisp architectural specimen paper inspired by Micrographics and Artifacts
     Palette(
-        canvas = Color(0xFFF4F5F8),
+        canvas = Color(0xFFF3F5F8),
         surface = Color(0xFFFFFFFF),
-        soft = Color(0xFFECEFF4),
-        border = Color(0xFFD3DAE4),
+        soft = Color(0xFFEAEEF4),
+        border = Color(0xFFC8D0DC),
         text = Color(0xFF111318),
-        secondary = Color(0xFF525B6B),
+        secondary = Color(0xFF454E5E),
         accent = Color(0xFF161922),
-        tint = Color(0xFFE5EAF2),
-        good = Color(0xFF158550),
+        tint = Color(0xFFE3E8F2),
+        good = Color(0xFF137E4B),
     )
 }
 
@@ -94,8 +94,13 @@ internal val Palette.inkOnAccent: Color get() = if (isDark) Color(0xFF0D1016) el
 internal val Palette.ditherA: Color get() = if (isDark) Color(0xFF9B7BFF) else Color(0xFF6B5CE7)
 internal val Palette.ditherB: Color get() = if (isDark) Color(0xFFFFA94D) else Color(0xFFD97706)
 internal val Palette.ditherC: Color get() = if (isDark) Color(0xFF4ED8DF) else Color(0xFF0E9AA7)
-internal val Palette.specimenSurface: Color get() = if (isDark) Color(0xFF111318) else Color(0xFFF0F2F6)
-internal val Palette.heroSurface: Color get() = if (isDark) Color(0xFF12141A) else Color(0xFF14171F)
+internal val Palette.specimenSurface: Color get() = if (isDark) Color(0xFF111318) else Color(0xFFEEF1F6)
+internal val Palette.heroSurface: Color get() = if (isDark) Color(0xFF12151D) else Color(0xFFFFFFFF)
+internal val Palette.heroInk: Color get() = if (isDark) Color(0xFFF3F6FA) else Color(0xFF111318)
+internal val Palette.heroMuted: Color get() = if (isDark) Color(0xFF9EA8BA) else Color(0xFF465062)
+internal val Palette.heroBorder: Color get() = if (isDark) Color(0xFF2F3748) else Color(0xFFC3CCD9)
+internal val Palette.heroChipBg: Color get() = if (isDark) Color(0xFF1B202B) else Color(0xFFECEFF5)
+internal val Palette.heroOrbWell: Color get() = if (isDark) Color(0xFF0B0D12) else Color(0xFFEEF1F7)
 
 internal val Theme = staticCompositionLocalOf { palette(false) }
 internal val QuietMotion = staticCompositionLocalOf { false }
@@ -414,7 +419,7 @@ internal fun Empty(text: String) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        SpecimenMorseStrip(seed = text, modifier = Modifier.width(88.dp), barHeight = 4.dp)
+        SpecimenMorseStrip(seed = "EMPTY-PANEL", modifier = Modifier.width(88.dp), barHeight = 4.dp)
         Label(text, 13, p.secondary, lines = 5)
     }
 }

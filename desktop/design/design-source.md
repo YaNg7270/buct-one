@@ -1,29 +1,20 @@
-# 北化一站 Windows 桌面视觉稿
+# Windows 桌面界面的设计来源
 
-双击同目录的 `four-screens.html`，使用左侧导航查看工作台、周课表、成绩和校园邮箱。右上角可以切换深浅主题或查看同步、离线、未同步和已同步无记录等状态。四页使用合成课表、成绩和部门通知，所有交互均可离线运行。
+Windows 客户端直接使用 Kotlin Compose Desktop 绘制界面。在解压好的程序目录运行下面的命令，可以用同一组合成数据比较两种主题。
 
-[打开四页交互稿](four-screens.html) · [查看四屏预览](four-screens-preview.png) · [查看 Kotlin Compose Desktop 视觉规范](visual-spec.md)
+```powershell
+.\BuctOne.exe --demo --theme=light
+.\BuctOne.exe --demo --theme=dark
+```
 
-## 设计来源
+## 原作与实现
 
-2026-12-04 由 AGY 1.5.22 调用 Gemini 4 Neon（`gemini-4-neon-xhigh`，`--effort xhigh`）直接生成 HTML 和视觉规范。首轮与其后明确 Kotlin Compose Desktop 适用范围的标题校正均收到 AGY 的 `SUCCESS` 终态。四屏预览由 Edge 对原稿直接渲染，左上至右下依次为工作台、周课表、成绩和校园邮箱。
+| Inspora 作品 | 实际观察 | 桌面中的应用 |
+| --- | --- | --- |
+| [Orbs Components · Adi](https://www.inspora.design/posts/orbs-components) | Moon、Ripple 和 Drape 的点云在状态变化时分别改变明暗、轮廓与下缘褶皱。 | 同步与登录状态使用原生绘制的动态球体，同时给出文字状态。 |
+| [Dither Waves · Cristian Javier](https://www.inspora.design/posts/dither-waves) | 彩色半调波依次掠过圆角卡片，操作完成后波纹收起，按钮文字随之更新。 | 日程票卡与阅读面板在选项改变时出现短暂波纹。系统减少动画时保留静态反馈。 |
+| [Micrographics and Artifacts · raf](https://www.inspora.design/posts/micrographics-and-artifacts) | 浅色证件卡用条纹分隔信息，周活动图用点的密度与一个高亮标示差异。 | 教学周、课程负荷与成绩分布由当前记录绘成图形。连续笔画的字体承载时间、成绩、学分及正文。 |
 
-委托方提供三个公开视觉参考的描述。Divan Raj 的 *Dark Dashboard* 提供左侧导航和可筛选数据表的布局参考。Eduardo B5to 的 *Nox Glaze Widget* 提供实色月历搭配半透明日程面板的层次参考。aadi 的 *Upload Progress* 提供附件拖放、预览和进度反馈的交互参考。[Inspora](https://inspora.design/)
+AGY 的 `gemini-4-neon-xhigh` 以 xhigh 强度查看三条作品页和原媒体。作品详情页在本机浏览会话中返回了访问限制，原站公开首页列出了三个视频。模型通过 Inspora 的媒体域读取原视频，用多帧画面对照运动和布局，又在看过 Windows 程序的浅色及深色实拍后修订界面。桌面包使用本地绘图和系统字体。
 
-## 本地验收
-
-- 在 Edge 149 的 1366×840 和 1024×840 视口检查四页及两种主题，共 16 种组合。四个哈希入口均打开对应页面，导航按钮可切换页面。每组文档宽度均等于视口宽度，可见页面未出现按钮、表头或小标题超出视口右侧。
-- 四种同步状态在每页均可切换。离线状态保留该页数据，尚未同步状态显示提示。按 Tab 后焦点进入按钮，系统减少动效时导航控件的过渡和动画时长降至 0.01ms。
-- 从本地文件打开并操作时，浏览器记录到的脚本异常与外部请求均为零。此次验收对象为独立设计稿。
-
-## 复核原生实现
-
-原生界面完成后，使用同一型号复核四页脱敏截图，并记录差异。
-
-## 文件校验
-
-| 文件 | SHA-256 |
-| --- | --- |
-| `four-screens.html` | `8a4b5da3ccb5fee12e2ed0030373d14c716ec7c086e22a08122ff21f4e9ef256` |
-| `visual-spec.md` | `668f701edbbe4ba61e5953c3a43ad77755f166e4c8f81f2c03fbf0ea15ef2e74` |
-| `four-screens-preview.png` | `2a7260f2d3ef5894332ec97e9c40ff566d296b855f857bb74bf70ccfe7f09cae` |
+[查看原生布局、字体和动效规范](visual-spec.md) · [查看 Windows 安装与使用指南](../README.md)

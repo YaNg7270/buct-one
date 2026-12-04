@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -124,9 +125,41 @@ internal fun DotMatrixDigits(
     )
 }
 
+private class OrbLattice(
+    val count: Int,
+    val x: FloatArray,
+    val y: FloatArray,
+    val z: FloatArray,
+    val theta: FloatArray,
+)
+
+private object OrbLatticeCache {
+    private fun build(count: Int): OrbLattice {
+        val xs = FloatArray(count)
+        val ys = FloatArray(count)
+        val zs = FloatArray(count)
+        val ts = FloatArray(count)
+        val goldenAngle = (PI * (3.0 - sqrt(5.0))).toFloat()
+        for (k in 0 until count) {
+            val yk = ((k + 0.5f) / count.toFloat()) * 2f - 1f
+            val rk = sqrt((1f - yk * yk).coerceAtLeast(0f))
+            val tk = k * goldenAngle
+            xs[k] = rk * cos(tk)
+            ys[k] = yk
+            zs[k] = rk * sin(tk)
+            ts[k] = tk
+        }
+        return OrbLattice(count, xs, ys, zs, ts)
+    }
+
+    val mini: OrbLattice by lazy { build(96) }
+    val medium: OrbLattice by lazy { build(320) }
+    val hero: OrbLattice by lazy { build(540) }
+}
+
 /**
- * 3D projected monochrome dot-matrix sphere inspired by Orbs Components (Moon, Ripple, Drape).
- * Respects QuietMotion.current by freezing at a meaningful static pose per OrbState.
+ * 3D projected dense Fibonacci diagonal-lattice sphere inspired by Orbs Components (Moon, Ripple, Drape).
+ * Uses cached unit-sphere geometry for smooth high-DPI rendering and freezes cleanly when QuietMotion.current is true.
  */
 @Composable
 internal fun KineticOrb(
@@ -138,19 +171,19 @@ internal fun KineticOrb(
 ) {
     val quiet = QuietMotion.current
     val staticPhase = when (state) {
-        OrbState.IDLE -> 0.55f
-        OrbState.THINKING -> 2.15f
-        OrbState.SEARCHING -> 3.65f
-        OrbState.DONE -> 5.10f
+        OrbState.IDLE -> 0.52f
+        OrbState.THINKING -> 2.10f
+        OrbState.SEARCHING -> 3.55f
+        OrbState.DONE -> 5.05f
     }
     val phase = if (quiet) {
         staticPhase
     } else {
         val duration = when (state) {
-            OrbState.IDLE -> 9200
-            OrbState.THINKING -> 3600
-            OrbState.SEARCHING -> 2400
-            OrbState.DONE -> 7600
+            OrbState.IDLE -> 9600
+            OrbState.THINKING -> 3800
+            OrbState.SEARCHING -> 2600
+            OrbState.DONE -> 8200
         }
         val transition = rememberInfiniteTransition(label = "kineticOrb")
         val animated by transition.animateFloat(
@@ -166,125 +199,145 @@ internal fun KineticOrb(
     }
 
     val isDark = Theme.current.isDark
-    val backTint = Theme.current.secondary.copy(alpha = if (isDark) 0.22f else 0.18f)
+    val backTint = color.copy(alpha = if (isDark) 0.11f else 0.09f)
 
-    Canvas(modifier) {
+    Canvas(modifier.clearAndSetSemantics {}) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
+        val minSide = min(size.width, size.height)
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
-        val baseR = min(size.width, size.height) * 0.41f
-        val dotBase = (baseR * 0.042f).coerceIn(1.05f, 2.35f)
+        val baseR = minSide * 0.42f
 
-        val rings = 15
+        val lattice = when {
+            minSide >= 84.dp.toPx() -> OrbLatticeCache.hero
+            minSide >= 40.dp.toPx() -> OrbLatticeCache.medium
+            else -> OrbLatticeCache.mini
+        }
+        val dotBase = (baseR * when {
+            lattice.count >= 480 -> 0.025f
+            lattice.count >= 240 -> 0.034f
+            else -> 0.056f
+        }).coerceIn(0.85.dp.toPx(), 1.95.dp.toPx())
+
         val activeEnergy = when (state) {
-            OrbState.IDLE -> 0.35f
-            OrbState.THINKING -> 0.78f
+            OrbState.IDLE -> 0.42f
+            OrbState.THINKING -> 0.82f
             OrbState.SEARCHING -> 1.0f
-            OrbState.DONE -> 0.52f
+            OrbState.DONE -> 0.55f
         }
 
-        // Subtle atmospheric halo behind sphere
+        // Subtle sphere volume disc so dark and light themes both show crisp circular boundaries
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    (if (state == OrbState.SEARCHING) accentColor else color).copy(alpha = if (isDark) 0.10f else 0.06f),
+                    color.copy(alpha = if (isDark) 0.07f else 0.05f),
                     Color.Transparent,
                 ),
                 center = Offset(cx, cy),
-                radius = (baseR * 1.25f).coerceAtLeast(1f),
+                radius = (baseR * 1.18f).coerceAtLeast(1f),
             ),
-            radius = baseR * 1.25f,
+            radius = baseR * 1.18f,
             center = Offset(cx, cy),
         )
 
-        // Terminator light vector for MOON phase
+        val rot = phase * when (mode) {
+            OrbMode.MOON -> 0.22f
+            OrbMode.RIPPLE -> 0.45f
+            OrbMode.DRAPE -> 0.28f
+        }
+        val cosRot = cos(rot)
+        val sinRot = sin(rot)
+
         val moonAngle = when (state) {
-            OrbState.IDLE -> 1.05f + 0.25f * sin(phase)
-            OrbState.THINKING -> 0.25f + 0.55f * cos(phase)
-            OrbState.SEARCHING -> -0.15f + 0.45f * sin(phase)
-            OrbState.DONE -> 0.08f
+            OrbState.IDLE -> 1.18f + 0.16f * sin(phase)
+            OrbState.THINKING -> 0.42f + 0.38f * cos(phase)
+            OrbState.SEARCHING -> -0.18f + 0.34f * sin(phase)
+            OrbState.DONE -> 0.16f
         }
         val lightX = sin(moonAngle)
-        val lightY = -0.25f
+        val lightY = -0.22f
         val lightZ = cos(moonAngle)
 
-        for (i in 1 until rings) {
-            val phi = (i.toFloat() / rings.toFloat()) * PI.toFloat() // 0..PI
-            val sinPhi = sin(phi)
-            val cosPhi = cos(phi)
-            val pts = max(8, (sinPhi * 34f).toInt())
+        val xs = lattice.x
+        val ys = lattice.y
+        val zs = lattice.z
+        val ts = lattice.theta
+        val count = lattice.count
 
-            for (j in 0 until pts) {
-                val theta = (j.toFloat() / pts.toFloat()) * (2.0 * PI).toFloat() + phase * when (mode) {
-                    OrbMode.MOON -> 0.25f
-                    OrbMode.RIPPLE -> 0.55f
-                    OrbMode.DRAPE -> 0.32f
-                }
+        for (k in 0 until count) {
+            val x0 = xs[k]
+            val y0 = ys[k]
+            val z0 = zs[k]
+            var rx = x0 * cosRot + z0 * sinRot
+            var ry = y0
+            var rz = -x0 * sinRot + z0 * cosRot
 
-                var x = sinPhi * cos(theta)
-                var y = cosPhi
-                var z = sinPhi * sin(theta)
+            var rScale = 1f
+            var shade = 0.5f
 
-                var rScale = 1f
-                var shade = 0.5f
-
-                when (mode) {
-                    OrbMode.MOON -> {
-                        val ndotl = x * lightX + y * lightY + z * lightZ
-                        shade = ((ndotl + 0.35f) / 1.35f).coerceIn(0f, 1f)
-                        if (state == OrbState.DONE) shade = (shade * 0.45f + 0.55f).coerceIn(0f, 1f)
-                    }
-                    OrbMode.RIPPLE -> {
-                        val diag = x * 0.72f - y * 0.68f
-                        val wave = sin(diag * 7.2f - phase * 2.0f)
-                        val crest = if (state == OrbState.SEARCHING && x > 0.1f && y < -0.15f) {
-                            0.14f * max(0f, sin(theta * 2f + phase))
-                        } else {
-                            0f
-                        }
-                        rScale = 1f + (wave * 0.065f * activeEnergy) + crest
-                        shade = (0.30f + 0.70f * ((wave + 1f) * 0.5f) * (0.45f + 0.55f * ((z + 1f) * 0.5f))).coerceIn(0f, 1f)
-                    }
-                    OrbMode.DRAPE -> {
-                        val lowerMask = ((y + 0.15f) / 1.15f).coerceIn(0f, 1f)
-                        val fold = sin(theta * 4f + phase * 1.4f) * 0.14f * lowerMask * (0.55f + 0.45f * activeEnergy)
-                        val flare = cos(theta * 3f - phase) * 0.09f * lowerMask * activeEnergy
-                        y = (y + abs(fold) * 0.85f).coerceAtMost(1.08f)
-                        x *= (1f + flare)
-                        z *= (1f + flare * 0.6f)
-                        val crease = ((sin(theta * 4f + phase * 1.4f) + 1f) * 0.5f)
-                        shade = (0.28f + 0.52f * ((z + 1f) * 0.5f) + 0.25f * crease * (1f - lowerMask * 0.3f)).coerceIn(0f, 1f)
+            when (mode) {
+                OrbMode.MOON -> {
+                    val ndotl = rx * lightX + ry * lightY + rz * lightZ
+                    val lit = ((ndotl + 0.18f) / 1.18f).coerceIn(0f, 1f)
+                    shade = if (state == OrbState.DONE) {
+                        (0.28f + 0.72f * lit).coerceIn(0f, 1f)
+                    } else {
+                        (lit * lit).coerceIn(0f, 1f)
                     }
                 }
-
-                // Back-hemisphere dots stay subtle to convey true 3D dot-cloud depth
-                if (z < -0.18f) {
-                    val px = cx + x * baseR * rScale
-                    val py = cy + y * baseR * rScale
-                    drawCircle(
-                        color = backTint,
-                        radius = dotBase * 0.58f,
-                        center = Offset(px, py),
-                    )
-                    continue
+                OrbMode.RIPPLE -> {
+                    val diag = rx * 0.74f - ry * 0.67f
+                    val wave = sin(diag * 9.8f - phase * 2.1f)
+                    val bulgeRegion = if (rx > 0.06f && ry < -0.06f) ((rx - 0.06f) * (-ry)).coerceIn(0f, 1f) else 0f
+                    val crest = if (state == OrbState.SEARCHING || state == OrbState.THINKING) {
+                        bulgeRegion * (0.28f + 0.18f * max(0f, sin(phase * 1.5f + diag * 4f))) * activeEnergy
+                    } else {
+                        bulgeRegion * 0.10f
+                    }
+                    rScale = 1f + wave * 0.058f * activeEnergy + crest
+                    val ridge = (wave + 1f) * 0.5f
+                    shade = (0.10f + 0.90f * (ridge * ridge) * (0.38f + 0.62f * ((rz + 1f) * 0.5f))).coerceIn(0f, 1f)
                 }
-
-                val depthAlpha = ((z + 0.25f) / 1.25f).coerceIn(0.12f, 1f)
-                val litAlpha = (0.14f + shade * 0.86f) * depthAlpha
-                val px = cx + x * baseR * rScale
-                val py = cy + y * baseR * rScale
-                val highlightCrest = state == OrbState.SEARCHING && shade > 0.86f && mode == OrbMode.RIPPLE
-                val dotColor = if (highlightCrest) {
-                    accentColor.copy(alpha = litAlpha.coerceIn(0.25f, 0.95f))
-                } else {
-                    color.copy(alpha = litAlpha.coerceIn(0.10f, 0.96f))
+                OrbMode.DRAPE -> {
+                    val lowerMask = ((ry - 0.02f) / 0.98f).coerceIn(0f, 1f)
+                    val ang = ts[k] + rot
+                    val foldWave = sin(ang * 4f + phase * 1.2f)
+                    val hemDrop = (0.5f + 0.5f * foldWave) * 0.24f * lowerMask * lowerMask * (0.68f + 0.32f * activeEnergy)
+                    val flare = cos(ang * 3f - phase * 0.9f) * 0.11f * lowerMask * activeEnergy
+                    ry = (ry + hemDrop).coerceAtMost(1.16f)
+                    rx *= (1f + flare)
+                    rz *= (1f + flare * 0.55f)
+                    val crease = (foldWave + 1f) * 0.5f
+                    shade = (0.14f + 0.54f * ((rz + 1f) * 0.5f) + 0.32f * (crease * crease)).coerceIn(0f, 1f)
                 }
+            }
+
+            val px = cx + rx * baseR * rScale
+            val py = cy + ry * baseR * rScale
+
+            if (rz < -0.08f) {
                 drawCircle(
-                    color = dotColor,
-                    radius = dotBase * (0.62f + 0.55f * shade),
+                    color = backTint,
+                    radius = dotBase * 0.56f,
                     center = Offset(px, py),
                 )
+                continue
             }
+
+            val depthAlpha = ((rz + 0.20f) / 1.20f).coerceIn(0.16f, 1f)
+            val floor = if (isDark) 0.10f else 0.14f
+            val litAlpha = (floor + (1f - floor) * shade) * depthAlpha
+            val highlightCrest = mode == OrbMode.RIPPLE && state == OrbState.SEARCHING && shade > 0.86f
+            val dotColor = if (highlightCrest) {
+                accentColor.copy(alpha = litAlpha.coerceIn(0.30f, 0.96f))
+            } else {
+                color.copy(alpha = litAlpha.coerceIn(0.09f, 0.96f))
+            }
+            drawCircle(
+                color = dotColor,
+                radius = dotBase * (0.58f + 0.58f * shade),
+                center = Offset(px, py),
+            )
         }
     }
 }
@@ -367,7 +420,7 @@ internal fun DitherWaveBox(
         wave.snapTo(0f)
         wave.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 820, easing = FastOutSlowInEasing),
         )
     }
 
@@ -377,7 +430,7 @@ internal fun DitherWaveBox(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1500, easing = LinearEasing),
+                animation = tween(durationMillis = 1600, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "ditherBusyPhase",
@@ -399,48 +452,48 @@ internal fun DitherWaveBox(
         val showSweep = !quiet && progress < 0.995f
         val showBusyRim = busy
         if (showSweep || showBusyRim) {
-            Canvas(Modifier.matchParentSize()) {
+            Canvas(Modifier.matchParentSize().clearAndSetSemantics {}) {
                 if (size.width <= 0f || size.height <= 0f) return@Canvas
-                val cell = max(6.dp.toPx(), max(size.width / 110f, size.height / 75f)).coerceAtLeast(1f)
+                val cell = max(5.5.dp.toPx(), max(size.width / 115f, size.height / 75f)).coerceAtLeast(1f)
                 val cols = (size.width / cell).toInt().coerceAtLeast(1)
                 val rows = (size.height / cell).toInt().coerceAtLeast(1)
                 val cx = size.width * 0.5f
-                val cy = size.height * 0.55f
+                val cy = size.height * 0.54f
                 val maxDist = sqrt(cx * cx + cy * cy).coerceAtLeast(1f)
-                val alphaScale = if (p.isDark) 0.52f else 0.28f
+                val alphaScale = if (p.isDark) 0.72f else 0.46f
 
                 if (showSweep) {
-                    // Radial outward halftone wave: center clears first, residual dither lingers along outer perimeter
-                    val front = progress * 1.28f
-                    val bandWidth = 0.34f
-                    val fadeOut = (1f - progress).coerceIn(0f, 1f)
+                    // Radial outward halftone wavefront: center clears immediately behind wave, colorful dither lingers to rim
+                    val front = progress * 1.32f
+                    val bandWidth = 0.36f
+                    val fadeOut = (1f - progress * 0.85f).coerceIn(0f, 1f)
                     for (r in 0 until rows) {
                         for (c in 0 until cols) {
                             val px = (c + 0.5f) * cell
                             val py = (r + 0.5f) * cell
                             val d = sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy)) / maxDist
+                            if (d < front - bandWidth * 0.45f) continue
                             val delta = abs(d - front)
                             if (delta > bandWidth) continue
                             val intensity = (1f - delta / bandWidth) * fadeOut
                             val threshold = BAYER_4X4[r and 3][c and 3]
-                            if (intensity <= threshold * 0.72f) continue
+                            if (intensity <= threshold * 0.64f) continue
 
                             val paletteColor = when ((c + r) % 3) {
                                 0 -> p.ditherA
                                 1 -> p.ditherB
                                 else -> p.ditherC
                             }
-                            val rad = (cell * 0.34f) * (0.55f + 0.45f * intensity)
+                            val rad = (cell * 0.37f) * (0.55f + 0.45f * intensity)
                             drawCircle(
-                                color = paletteColor.copy(alpha = (intensity * alphaScale).coerceIn(0.05f, 0.65f)),
+                                color = paletteColor.copy(alpha = (intensity * alphaScale).coerceIn(0.08f, 0.76f)),
                                 radius = rad,
                                 center = Offset(px, py),
                             )
-                            // Subtle RGB fringe offset along leading wavefront
-                            if (delta < bandWidth * 0.35f) {
+                            if (delta < bandWidth * 0.38f) {
                                 drawCircle(
-                                    color = p.signal.copy(alpha = (intensity * alphaScale * 0.45f).coerceIn(0.03f, 0.35f)),
-                                    radius = rad * 0.72f,
+                                    color = p.signal.copy(alpha = (intensity * alphaScale * 0.52f).coerceIn(0.05f, 0.42f)),
+                                    radius = rad * 0.74f,
                                     center = Offset((px + 2.dp.toPx()).coerceAtMost(size.width), py),
                                 )
                             }
@@ -448,29 +501,30 @@ internal fun DitherWaveBox(
                     }
                 }
 
-                if (busy) {
-                    // Perimeter-only halftone shimmer while loading/syncing; static clean border dots in QuietMotion
-                    val rimDepth = 18.dp.toPx()
-                    val sweepX = if (busyPhase >= 0f) busyPhase * size.width else size.width * 0.25f
+                if (showBusyRim) {
+                    // Perimeter-only halftone shimmer while loading/syncing; fixed static corner dots when QuietMotion is enabled
+                    val rimDepth = if (quiet) 14.dp.toPx() else 20.dp.toPx()
+                    val sweepX = if (busyPhase >= 0f) busyPhase * size.width else size.width * 0.18f
                     for (r in 0 until rows) {
                         for (c in 0 until cols) {
                             val px = (c + 0.5f) * cell
                             val py = (r + 0.5f) * cell
                             val edgeDist = min(min(px, size.width - px), min(py, size.height - py))
                             if (edgeDist > rimDepth) continue
+                            if (quiet && py > rimDepth) continue
                             val edgeFactor = 1f - edgeDist / rimDepth
                             val waveFocus = if (quiet) {
-                                0.55f
+                                0.48f
                             } else {
                                 val dx = abs(px - sweepX) / size.width.coerceAtLeast(1f)
-                                (1f - min(dx, 1f - dx) * 3.2f).coerceIn(0.12f, 1f)
+                                (1f - min(dx, 1f - dx) * 3.0f).coerceIn(0.14f, 1f)
                             }
                             val strength = edgeFactor * waveFocus
-                            if (strength <= BAYER_4X4[r and 3][c and 3] * 0.85f) continue
+                            if (strength <= BAYER_4X4[r and 3][c and 3] * 0.80f) continue
                             val dotTint = if ((c + r) % 2 == 0) p.ditherA else p.ditherC
                             drawCircle(
-                                color = dotTint.copy(alpha = (strength * alphaScale * 0.8f).coerceIn(0.05f, 0.45f)),
-                                radius = cell * 0.24f,
+                                color = dotTint.copy(alpha = (strength * alphaScale * 0.72f).coerceIn(0.06f, 0.48f)),
+                                radius = cell * 0.25f,
                                 center = Offset(px, py),
                             )
                         }
@@ -490,7 +544,7 @@ internal fun SpecimenHatchBar(
     color: Color = Theme.current.border,
     height: Dp = 8.dp,
 ) {
-    Canvas(modifier.fillMaxWidth().height(height)) {
+    Canvas(modifier.fillMaxWidth().height(height).clearAndSetSemantics {}) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
         val step = 6.dp.toPx()
         val stroke = 1.25.dp.toPx()
@@ -520,7 +574,7 @@ internal fun SpecimenPunchHeader(
     accentColor: Color = Theme.current.signal,
     barHeight: Dp = 12.dp,
 ) {
-    Canvas(modifier.fillMaxWidth().height(barHeight)) {
+    Canvas(modifier.fillMaxWidth().height(barHeight).clearAndSetSemantics {}) {
         if (size.width <= 0f || size.height <= 0f || count <= 0) return@Canvas
         val slot = size.width / count
         val barW = (slot * 0.36f).coerceIn(3.dp.toPx(), 7.dp.toPx())
@@ -548,7 +602,7 @@ internal fun SpecimenMorseStrip(
     accentColor: Color = Theme.current.signal,
     barHeight: Dp = 5.dp,
 ) {
-    Canvas(modifier.fillMaxWidth().height(barHeight)) {
+    Canvas(modifier.fillMaxWidth().height(barHeight).clearAndSetSemantics {}) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
         var h = seed.hashCode().let { if (it == 0) 0x5A3C91 else it }
         var x = 0f
@@ -589,7 +643,7 @@ internal fun SpecimenBeacon(
     color: Color = Theme.current.signal,
     diameter: Dp = 16.dp,
 ) {
-    Canvas(modifier.size(diameter)) {
+    Canvas(modifier.size(diameter).clearAndSetSemantics {}) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
         val c = Offset(size.width * 0.5f, size.height * 0.5f)
         val r = (min(size.width, size.height) * 0.5f).coerceAtLeast(1f)

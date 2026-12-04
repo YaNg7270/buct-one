@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Divider
@@ -25,7 +24,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,7 +68,6 @@ internal fun Workspace(
     logout: () -> Unit,
 ) {
     val p = Theme.current
-    val scope = rememberCoroutineScope()
     val user = if (demo) "demo" else requireNotNull(account)
     val store = remember(user, demo) { DeskStore(root, user, demo) }
     val repo = remember(user, demo) {
@@ -214,15 +211,14 @@ internal fun Workspace(
         state == "本机缓存" || state == "演示数据" -> 2
         else -> 0
     }
-    val routeIndex = "%02d".format(java.util.Locale.ROOT, View.entries.indexOf(view).coerceAtLeast(0) + 1)
 
     BoxWithConstraints(Modifier.fillMaxSize().background(p.canvas)) {
         val maxW = maxWidth
         val wide = maxW >= 1110.dp
-        val compact = maxW < 960.dp
+        val compact = maxW < 1060.dp
         val navWidth = when {
             maxW >= 1260.dp -> 218.dp
-            compact -> 158.dp
+            maxW < 960.dp -> 158.dp
             else -> 188.dp
         }
 
@@ -254,7 +250,7 @@ internal fun Workspace(
                 }
                 Spacer(Modifier.height(6.dp))
 
-                // Bottom Account Specimen Pass inspired by Micrographics and Artifacts
+                // Bottom account card (no identity-derived decorative seeds)
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -262,7 +258,7 @@ internal fun Workspace(
                         .background(p.specimenSurface)
                         .border(1.dp, p.border, RoundedCornerShape(12.dp))
                         .padding(horizontal = 11.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         SpecimenBeacon(
@@ -271,8 +267,8 @@ internal fun Workspace(
                         )
                         Label(if (demo) "演示工作区" else user, 12, p.text, FontWeight.SemiBold, modifier = Modifier.weight(1f), lines = 1)
                     }
-                    MonoLabel(if (demo) "DEMO / SANDBOX" else "WIN / LOCAL USER", size = 9, color = p.secondary)
-                    SpecimenMorseStrip(seed = user, barHeight = 3.dp)
+                    Label(if (demo) "演示数据" else "当前登录账号", size = 10, color = p.secondary, lines = 1)
+                    SpecimenMorseStrip(seed = if (demo) "NAV-DEMO" else "NAV-ACCOUNT", barHeight = 3.dp)
                 }
             }
 
@@ -284,21 +280,13 @@ internal fun Workspace(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(58.dp)
+                        .height(54.dp)
                         .background(p.surface)
-                        .padding(horizontal = 20.dp),
+                        .padding(horizontal = 18.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        MonoLabel(routeIndex, size = 11, color = p.signal, weight = FontWeight.Bold)
-                        Box(Modifier.width(1.dp).height(14.dp).background(p.border))
-                        Label(view.title, 16, p.text, FontWeight.Bold, lines = 1)
-                    }
+                    Label(view.title, 16, p.text, FontWeight.Bold, modifier = Modifier.weight(1f), lines = 1)
 
                     OrbStatusSlot(
                         mode = syncOrbMode,

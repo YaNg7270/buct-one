@@ -3,12 +3,12 @@ package one.buct.desktop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -176,36 +176,37 @@ private fun CampusPane(repo: CampusRepository, module: CampusModule) {
         else -> 0
     }
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Distinct Telemetry Ribbon Header (not a generic card)
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(p.surface)
-                .border(1.dp, p.border, shape)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Label(if (mail) "校园收件箱" else module.title, 17, p.text, FontWeight.Bold, lines = 1)
-                    if ((page?.capturedAt ?: 0) > 0) {
-                        MonoLabel(
-                            Instant.ofEpochMilli(page!!.capturedAt)
-                                .atZone(campusZone)
-                                .format(DateTimeFormatter.ofPattern("MM-dd HH:mm")),
-                            size = 11,
-                            color = p.secondary,
-                        )
-                    }
-                }
-                if (mail) {
-                    MonoLabel("INBOX / READER · 共 ${rows.size} 封 · 未读 $unreadCount 封", 10, p.secondary)
+    val notice = error.ifBlank { page?.notice.orEmpty() }
+    val capturedAt = page?.capturedAt ?: 0L
+
+    @Composable
+    fun ribbonTitle(mod: Modifier) {
+        Column(mod, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Label(if (mail) "校园收件箱" else module.title, 17, p.text, FontWeight.Bold, lines = 1)
+                if (capturedAt > 0L) {
+                    MonoLabel(
+                        Instant.ofEpochMilli(capturedAt)
+                            .atZone(campusZone)
+                            .format(DateTimeFormatter.ofPattern("MM-dd HH:mm")),
+                        size = 11,
+                        color = p.secondary,
+                    )
                 }
             }
+            if (mail) {
+                Label("共 ${rows.size} 封 · 未读 $unreadCount 封", 11, p.secondary, lines = 1)
+            }
+        }
+    }
 
+    @Composable
+    fun ribbonControls() {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             if (mail) {
                 Row(
                     Modifier
@@ -245,196 +246,225 @@ private fun CampusPane(repo: CampusRepository, module: CampusModule) {
                 enabled = !busy,
             )
         }
+    }
 
-        if (cardLogin) CardLogin(repo, { cardLogin = false }) { cardLogin = false; revision++ }
+    @Composable
+    fun inboxRail(mod: Modifier) {
+        Column(
+            mod
+                .clip(shape)
+                .background(p.specimenSurface)
+                .border(1.dp, p.border, shape)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Input(
+                value = search,
+                changed = { search = it },
+                hint = if (mail) "搜索主题或发件人" else "搜索记录",
+                modifier = Modifier.fillMaxWidth(),
+            )
 
-        val notice = error.ifBlank { page?.notice.orEmpty() }
-        if (notice.isNotBlank()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(pillShape)
-                    .background(p.tint)
-                    .border(1.dp, p.border, pillShape)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(Modifier.width(3.dp).height(16.dp).background(p.signal, RoundedCornerShape(2.dp)))
-                Label(notice, 12, p.text, lines = 3, modifier = Modifier.weight(1f))
-            }
-        }
-
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-            val contentW = maxWidth
-            val stacked = contentW < 700.dp
-            val railWidth = if (contentW > 920.dp) 304.dp else (contentW * 0.35f).coerceIn(205.dp, 276.dp)
-
-            @Composable
-            fun inboxRail(mod: Modifier) {
-                Column(
-                    mod
-                        .clip(shape)
-                        .background(p.specimenSurface)
-                        .border(1.dp, p.border, shape)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            if (mail) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(pillShape)
+                        .background(p.surface)
+                        .border(1.dp, p.border, pillShape)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Input(
-                        value = search,
-                        changed = { search = it },
-                        hint = if (mail) "搜索主题或发件人" else "搜索记录",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    listOf(
+                        Triple(false, "全部 (${rows.size})", !onlyUnread),
+                        Triple(true, "未读 ($unreadCount)", onlyUnread),
+                    ).forEach { (unreadMode, labelText, active) ->
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) p.accent else Color.Transparent)
+                                .clickable(role = Role.Tab) { onlyUnread = unreadMode }
+                                .padding(vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Label(
+                                value = labelText,
+                                size = 11,
+                                color = if (active) p.inkOnAccent else p.secondary,
+                                weight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                lines = 1,
+                            )
+                        }
+                    }
+                }
+            }
 
-                    if (mail) {
+            SpecimenHatchBar(height = 4.dp)
+
+            if (filtered.isEmpty()) {
+                val status = when {
+                    busy -> "正在读取"
+                    notice.isNotEmpty() && page?.origin == CampusOrigin.NEVER -> "当前未取得数据"
+                    page?.origin == CampusOrigin.NEVER -> "选择刷新以同步学校数据"
+                    search.isNotBlank() || onlyUnread -> "没有符合条件的记录"
+                    else -> "本次数据中没有记录"
+                }
+                Empty(status)
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxWidth().weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(filtered) { row ->
+                        val isChosen = row == chosen
+                        val isUnread = mail && row.detail.contains("未读")
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(pillShape)
-                                .background(p.surface)
-                                .border(1.dp, p.border, pillShape)
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                .background(if (isChosen) p.surface else Color.Transparent)
+                                .border(
+                                    width = if (isChosen) 1.dp else 0.dp,
+                                    color = if (isChosen) p.border else Color.Transparent,
+                                    shape = pillShape,
+                                )
+                                .clickable(role = Role.Button) { selected = row }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            verticalAlignment = Alignment.Top,
                         ) {
-                            listOf(
-                                Triple(false, "全部 (${rows.size})", !onlyUnread),
-                                Triple(true, "未读 ($unreadCount)", onlyUnread),
-                            ).forEach { (unreadMode, labelText, active) ->
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (active) p.accent else Color.Transparent)
-                                        .clickable(role = Role.Tab) { onlyUnread = unreadMode }
-                                        .padding(vertical = 6.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Label(
-                                        value = labelText,
-                                        size = 11,
-                                        color = if (active) p.inkOnAccent else p.secondary,
-                                        weight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                        lines = 1,
+                            Column(
+                                Modifier.padding(top = 3.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (isChosen) {
+                                    Box(Modifier.width(3.dp).height(22.dp).clip(RoundedCornerShape(2.dp)).background(p.signal))
+                                } else {
+                                    Box(
+                                        Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isUnread) p.signal else Color.Transparent)
+                                            .border(1.dp, if (isUnread) p.signal else p.border, CircleShape)
+                                    )
+                                }
+                            }
+
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Label(
+                                    value = row.title,
+                                    size = 13,
+                                    color = if (isChosen || isUnread) p.text else p.secondary,
+                                    weight = if (isChosen || isUnread) FontWeight.SemiBold else FontWeight.Normal,
+                                    lines = 2,
+                                )
+                                if (row.detail.isNotBlank()) {
+                                    Label(row.detail, 11, p.secondary, lines = 2)
+                                }
+                                if (isChosen) {
+                                    SpecimenMorseStrip(
+                                        seed = "MAIL-SELECTED",
+                                        modifier = Modifier.width(64.dp).padding(top = 2.dp),
+                                        barHeight = 3.dp,
                                     )
                                 }
                             }
                         }
-                    }
-
-                    SpecimenHatchBar(height = 4.dp)
-
-                    if (filtered.isEmpty()) {
-                        val status = when {
-                            busy -> "正在读取"
-                            notice.isNotEmpty() && page?.origin == CampusOrigin.NEVER -> "当前未取得数据"
-                            page?.origin == CampusOrigin.NEVER -> "选择刷新以同步学校数据"
-                            search.isNotBlank() || onlyUnread -> "没有符合条件的记录"
-                            else -> "本次数据中没有记录"
-                        }
-                        Empty(status)
-                    } else {
-                        LazyColumn(
-                            Modifier.fillMaxWidth().weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            items(filtered) { row ->
-                                val isChosen = row == chosen
-                                val isUnread = mail && row.detail.contains("未读")
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(pillShape)
-                                        .background(if (isChosen) p.surface else Color.Transparent)
-                                        .border(
-                                            width = if (isChosen) 1.dp else 0.dp,
-                                            color = if (isChosen) p.border else Color.Transparent,
-                                            shape = pillShape,
-                                        )
-                                        .clickable(role = Role.Button) { selected = row }
-                                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                                    verticalAlignment = Alignment.Top,
-                                ) {
-                                    // Distinct selection bar + unread beacon (not uniform rectangular cards)
-                                    Column(
-                                        Modifier.padding(top = 3.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        if (isChosen) {
-                                            Box(Modifier.width(3.dp).height(22.dp).clip(RoundedCornerShape(2.dp)).background(p.signal))
-                                        } else {
-                                            Box(
-                                                Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (isUnread) p.signal else Color.Transparent)
-                                                    .border(1.dp, if (isUnread) p.signal else p.border, CircleShape)
-                                            )
-                                        }
-                                    }
-
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Label(
-                                            value = row.title,
-                                            size = 13,
-                                            color = if (isChosen || isUnread) p.text else p.secondary,
-                                            weight = if (isChosen || isUnread) FontWeight.SemiBold else FontWeight.Normal,
-                                            lines = 2,
-                                        )
-                                        if (row.detail.isNotBlank()) {
-                                            Label(row.detail, 11, p.secondary, lines = 2)
-                                        }
-                                        if (isChosen) {
-                                            SpecimenMorseStrip(
-                                                seed = row.id.ifBlank { row.title },
-                                                modifier = Modifier.width(64.dp).padding(top = 2.dp),
-                                                barHeight = 3.dp,
-                                            )
-                                        }
-                                    }
-                                }
-                                if (!isChosen) {
-                                    Divider(color = p.border.copy(alpha = 0.45f))
-                                }
-                            }
+                        if (!isChosen) {
+                            Divider(color = p.border.copy(alpha = 0.45f))
                         }
                     }
                 }
             }
+        }
+    }
 
-            @Composable
-            fun readerStage(mod: Modifier) {
-                DitherWaveBox(
-                    triggerKey = chosen?.let { "${it.id}-${it.title}" } ?: "empty",
-                    busy = busy && chosen == null,
-                    staggerMs = 0,
-                    background = p.surface,
-                    borderColor = p.border,
-                    modifier = mod,
-                ) {
-                    if (chosen == null) {
-                        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                            Empty(if (mail) "从左侧选择一封邮件开始阅读" else "从左侧选择一条记录查看详情")
-                        }
-                    } else {
-                        key(repo, module, chosen.id, chosen.title) {
-                            CampusDetail(repo, module, chosen, page?.origin == CampusOrigin.DEMO) { revision++ }
-                        }
-                    }
-                }
-            }
-
-            if (stacked) {
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    inboxRail(Modifier.fillMaxWidth().height(230.dp))
-                    readerStage(Modifier.fillMaxWidth().weight(1f))
+    @Composable
+    fun readerStage(mod: Modifier) {
+        DitherWaveBox(
+            triggerKey = "${chosen?.id ?: "none"}-${chosen?.title ?: ""}-$onlyUnread",
+            busy = busy && chosen == null,
+            staggerMs = 0,
+            background = p.surface,
+            borderColor = p.border,
+            modifier = mod,
+        ) {
+            if (chosen == null) {
+                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Empty(if (mail) "从左侧选择一封邮件开始阅读" else "从左侧选择一条记录查看详情")
                 }
             } else {
-                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    inboxRail(Modifier.width(railWidth).fillMaxHeight())
-                    readerStage(Modifier.weight(1f).fillMaxHeight())
+                key(repo, module, chosen.id, chosen.title) {
+                    CampusDetail(repo, module, chosen, page?.origin == CampusOrigin.DEMO) { revision++ }
+                }
+            }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val paneW = maxWidth
+        val compactRibbon = paneW < 660.dp
+
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(p.surface)
+                    .border(1.dp, p.border, shape)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (compactRibbon) {
+                    ribbonTitle(Modifier.fillMaxWidth())
+                    ribbonControls()
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ribbonTitle(Modifier.weight(1f))
+                        ribbonControls()
+                    }
+                }
+            }
+
+            if (cardLogin) CardLogin(repo, { cardLogin = false }) { cardLogin = false; revision++ }
+
+            if (notice.isNotBlank()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(pillShape)
+                        .background(p.tint)
+                        .border(1.dp, p.border, pillShape)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.width(3.dp).height(16.dp).background(p.signal, RoundedCornerShape(2.dp)))
+                    Label(notice, 12, p.text, lines = 3, modifier = Modifier.weight(1f))
+                }
+            }
+
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                val contentW = maxWidth
+                val stacked = contentW < 700.dp
+                val railWidth = if (contentW > 920.dp) 304.dp else (contentW * 0.35f).coerceIn(205.dp, 276.dp)
+
+                if (stacked) {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        inboxRail(Modifier.fillMaxWidth().weight(0.42f))
+                        readerStage(Modifier.fillMaxWidth().weight(0.58f))
+                    }
+                } else {
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        inboxRail(Modifier.width(railWidth).fillMaxHeight())
+                        readerStage(Modifier.weight(1f).fillMaxHeight())
+                    }
                 }
             }
         }
@@ -511,11 +541,13 @@ private fun CampusDetail(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (isUnread) SpecimenBeacon(diameter = 10.dp)
-                MonoLabel(
-                    text = if (mail) "ENVELOPE / ${selected.id.take(10).ifBlank { "MAIL" }}" else "RECORD / DETAIL",
-                    size = 10,
+                Label(
+                    value = if (mail) "邮件详情" else "记录详情",
+                    size = 11,
                     color = p.secondary,
+                    weight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
+                    lines = 1,
                 )
                 if (hasDetail) {
                     Tag(pageSource(page), active = page?.origin == CampusOrigin.LIVE)
@@ -581,7 +613,7 @@ private fun CampusDetail(
         if (hasDetail) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (mail) {
-                    MonoLabel("BODY / 正文内容", 10, p.secondary)
+                    Label("正文内容", 12, p.secondary, FontWeight.SemiBold, lines = 1)
                 }
                 page?.notice?.takeIf(String::isNotBlank)?.let { Label(it, 12, p.secondary, lines = 4) }
                 if (page?.origin == CampusOrigin.NEVER) {
@@ -658,14 +690,8 @@ private fun CampusDetail(
         if (attachmentEntries.isNotEmpty()) {
             Divider(color = p.border)
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Section(if (course) "课程资料下载" else "邮件附件") {
-                        MonoLabel("${attachmentEntries.size} FILES", 10, p.signal, FontWeight.Bold)
-                    }
+                Section(if (course) "课程资料下载" else "邮件附件") {
+                    Label("${attachmentEntries.size} 项", 12, p.signal, FontWeight.Bold, lines = 1)
                 }
                 for (entry in attachmentEntries) {
                     key(detailId, entry.attachmentPart) {
@@ -759,68 +785,72 @@ private fun DownloadPanel(repo: CampusRepository, module: CampusModule, detailId
     var total by remember { mutableStateOf<Long?>(null) }
     var feedback by remember { mutableStateOf("") }
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(pillShape)
-            .background(p.specimenSurface)
-            .border(1.dp, p.border, pillShape)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    DitherWaveBox(
+        triggerKey = "$working-$feedback",
+        busy = working,
+        containerShape = pillShape,
+        background = p.specimenSurface,
+        borderColor = p.border,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        SpecimenPunchHeader(count = 11, accentIndex = if (working) 5 else -1, barHeight = 5.dp)
+        Column(
+            Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SpecimenPunchHeader(count = 11, accentIndex = if (working) 5 else -1, barHeight = 5.dp)
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Label(entry.title, 14, p.text, FontWeight.SemiBold, lines = 3)
-                if (entry.detail.isNotBlank()) Label(entry.detail, 12, p.secondary, lines = 2)
-            }
-            Action(
-                label = if (course) "保存资料" else "另存附件",
-                onClick = {
-                    val target = chooseFile(entry.suggestedFileName.ifBlank { "attachment" })
-                    if (target != null) {
-                        scope.launch {
-                            existed = withContext(Dispatchers.IO) { Files.exists(target) }
-                            destination = target
-                        }
-                    }
-                },
-                primary = !working && feedback.isBlank(),
-                enabled = !working,
-            )
-        }
-
-        if (working) {
-            val max = total
-            if (max != null && max > 0) {
-                val frac = (bytes.toDouble() / max).coerceIn(0.0, 1.0).toFloat()
-                DotMatrixMeter(ratio = frac, segments = 20, activeColor = p.signal, dotHeight = 6.dp)
-            } else {
-                LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp), color = p.signal, backgroundColor = p.border)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MonoLabel(
-                    text = if (max != null) "$bytes / $max B" else "已接收 $bytes B",
-                    size = 11,
-                    color = p.secondary,
-                    modifier = Modifier.weight(1f),
-                )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Label(entry.title, 14, p.text, FontWeight.SemiBold, lines = 3)
+                    if (entry.detail.isNotBlank()) Label(entry.detail, 12, p.secondary, lines = 2)
+                }
                 Action(
-                    label = if (cancelling) "正在取消…" else "取消下载",
+                    label = if (course) "保存资料" else "另存附件",
                     onClick = {
-                        cancelRequested.set(true)
-                        cancelling = true
+                        val target = chooseFile(entry.suggestedFileName.ifBlank { "attachment" })
+                        if (target != null) {
+                            scope.launch {
+                                existed = withContext(Dispatchers.IO) { Files.exists(target) }
+                                destination = target
+                            }
+                        }
                     },
-                    enabled = !cancelling,
+                    primary = !working && feedback.isBlank(),
+                    enabled = !working,
                 )
             }
-        }
 
-        if (feedback.isNotBlank()) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (feedback.startsWith("已保存")) PixelCheckBadge(checked = true, sizeDp = 15.dp)
-                Label(feedback, 12, p.secondary, lines = 2)
+            if (working) {
+                val max = total
+                if (max != null && max > 0) {
+                    val frac = (bytes.toDouble() / max).coerceIn(0.0, 1.0).toFloat()
+                    DotMatrixMeter(ratio = frac, segments = 20, activeColor = p.signal, dotHeight = 6.dp)
+                } else {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp), color = p.signal, backgroundColor = p.border)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MonoLabel(
+                        text = if (max != null) "$bytes / $max B" else "已接收 $bytes B",
+                        size = 11,
+                        color = p.secondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Action(
+                        label = if (cancelling) "正在取消…" else "取消下载",
+                        onClick = {
+                            cancelRequested.set(true)
+                            cancelling = true
+                        },
+                        enabled = !cancelling,
+                    )
+                }
+            }
+
+            if (feedback.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (feedback.startsWith("已保存")) PixelCheckBadge(checked = true, sizeDp = 15.dp)
+                    Label(feedback, 12, p.secondary, lines = 2)
+                }
             }
         }
     }
@@ -901,10 +931,7 @@ private fun LocalFilePreview() {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                MonoLabel("LOCAL SANDBOX / 只读预览", 10, p.secondary)
-                Label("本地附件预览", 14, p.text, FontWeight.Bold)
-            }
+            Label("本地附件预览", 14, p.text, FontWeight.Bold, modifier = Modifier.weight(1f), lines = 1)
             Action("选择本地文件", { chooseFile()?.let { info = ""; path = it } })
             if (path != null) Action("清除", { path = null; info = "" })
         }

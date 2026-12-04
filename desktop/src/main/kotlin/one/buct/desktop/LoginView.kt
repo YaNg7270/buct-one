@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -126,11 +124,11 @@ internal fun LoginView(
         step != null -> OrbState.SEARCHING
         else -> OrbState.IDLE
     }
-    val stageCode = when (step) {
-        null -> "01"
-        is LoginStep.PasswordCaptcha, is LoginStep.SmsCaptcha -> "02"
-        is LoginStep.SmsCode -> "03"
-        is LoginStep.SignedIn -> "04"
+    val stageText = when (step) {
+        null -> "账号登录"
+        is LoginStep.PasswordCaptcha, is LoginStep.SmsCaptcha -> "图形核验"
+        is LoginStep.SmsCode -> "短信核验"
+        is LoginStep.SignedIn -> "已完成"
     }
     val stageLabel = when {
         busy -> "连接认证"
@@ -154,18 +152,18 @@ internal fun LoginView(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Brand()
-                MonoLabel("WIN11 / DESKTOP", size = 10, color = p.secondary)
+                Tag(stageLabel, active = busy || step != null)
             }
 
-            // Dark obsidian kinetic orb stage inspired by Orbs Components
+            // Theme-adaptive kinetic orb stage (obsidian in dark, crisp paper with deep-ink particles in light)
             Column(
                 Modifier
                     .fillMaxWidth()
                     .clip(shape)
                     .background(p.heroSurface)
-                    .border(1.dp, if (p.isDark) p.border else Color(0xFF252A36), shape)
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .border(1.dp, p.heroBorder, shape)
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -173,14 +171,19 @@ internal fun LoginView(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SpecimenBeacon(diameter = 12.dp)
-                        MonoLabel("ORBS / IDENTITY STAGE", size = 10, color = Color(0xFF9BA5B6))
+                        SpecimenBeacon(diameter = 10.dp)
+                        Label("连接状态", size = 12, color = p.heroMuted, weight = FontWeight.Medium)
                     }
-                    MonoLabel(stageLabel, size = 11, color = Color(0xFFF2F5FA), weight = FontWeight.SemiBold)
+                    Label(stageLabel, size = 12, color = p.heroInk, weight = FontWeight.SemiBold)
                 }
 
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.heroOrbWell)
+                        .border(1.dp, p.heroBorder.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                        .padding(vertical = 12.dp, horizontal = 8.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -197,15 +200,16 @@ internal fun LoginView(
                             KineticOrb(
                                 mode = mode,
                                 state = if (active) orbState else OrbState.IDLE,
-                                color = if (active) Color(0xFFF4F6FA) else Color(0xFF8A94A6),
+                                color = if (active) p.heroInk else p.heroMuted,
                                 accentColor = p.signal,
-                                modifier = Modifier.size(72.dp),
+                                modifier = Modifier.size(84.dp),
                             )
-                            MonoLabel(
-                                text = caption,
-                                size = 10,
-                                color = if (active) Color(0xFFF4F6FA) else Color(0xFF7D8799),
+                            Label(
+                                value = caption,
+                                size = 11,
+                                color = if (active) p.heroInk else p.heroMuted,
                                 weight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                lines = 1,
                             )
                         }
                     }
@@ -221,26 +225,17 @@ internal fun LoginView(
                         Box(
                             Modifier
                                 .padding(horizontal = 3.dp)
-                                .size(if (active) 5.dp else 3.5.dp)
+                                .size(if (active) 5.5.dp else 3.5.dp)
                                 .clip(CircleShape)
-                                .background(if (active) Color(0xFFF4F6FA) else Color(0xFF475063))
+                                .background(if (active) p.signal else p.heroMuted.copy(alpha = 0.35f))
                         )
                     }
                 }
             }
 
-            // Specimen credential overview card inspired by Micrographics and Artifacts
+            // Specimen credential overview card
             SpecimenCard(Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Label("校园工作台", 22, weight = FontWeight.Bold, modifier = Modifier.weight(1f), lines = 1)
-                    DotMatrixDigits(
-                        text = stageCode,
-                        dotSize = 2.6.dp,
-                        dotGap = 1.2.dp,
-                        charGap = 3.dp,
-                        color = p.text,
-                    )
-                }
+                Label("校园工作台", 22, weight = FontWeight.Bold, lines = 1)
                 Label("在电脑上查看课表、成绩、邮件与本机待办，按 Windows 账号隔离保存缓存。", 13, p.secondary, lines = 3)
                 SpecimenHatchBar(height = 6.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -268,7 +263,7 @@ internal fun LoginView(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                SpecimenMorseStrip(seed = "BUCT-ONE-ENTRY-$stageCode", barHeight = 4.dp)
+                SpecimenMorseStrip(seed = "LOGIN-ENTRY", barHeight = 4.dp)
             }
         }
     }
@@ -282,18 +277,18 @@ internal fun LoginView(
             background = p.surface,
             borderColor = p.border,
         ) {
+            val submitOnEnter = Modifier.onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyUp && (ev.key == Key.Enter || ev.key == Key.NumPadEnter)) {
+                    submit()
+                    true
+                } else {
+                    false
+                }
+            }
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(22.dp)
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.type == KeyEventType.KeyUp && (ev.key == Key.Enter || ev.key == Key.NumPadEnter)) {
-                            submit()
-                            true
-                        } else {
-                            false
-                        }
-                    },
+                    .padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 SpecimenPunchHeader(count = 13, accentIndex = if (step == null) 1 else 6, barHeight = 10.dp)
@@ -303,12 +298,9 @@ internal fun LoginView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        MonoLabel(if (step == null) "PASS / CREDENTIALS" else "PASS / VERIFY", size = 10, color = p.secondary)
-                        Label(if (step == null) "统一身份认证" else "身份验证", 21, weight = FontWeight.Bold, lines = 1)
-                    }
+                    Label(if (step == null) "统一身份认证" else "身份验证", 21, weight = FontWeight.Bold, lines = 1)
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        MonoLabel("STEP $stageCode", size = 11, color = p.text, weight = FontWeight.SemiBold)
+                        Label(stageText, size = 11, color = p.secondary, weight = FontWeight.Medium, lines = 1)
                         Box(Modifier.width(34.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(p.signal))
                     }
                 }
@@ -316,8 +308,8 @@ internal fun LoginView(
                 Divider(color = p.border)
 
                 if (step == null) {
-                    Input(account, { account = it }, "学号 / 账号", Modifier.fillMaxWidth())
-                    Input(password, { password = it }, "密码", Modifier.fillMaxWidth(), secret = true)
+                    Input(account, { account = it }, "学号 / 账号", Modifier.fillMaxWidth().then(submitOnEnter))
+                    Input(password, { password = it }, "密码", Modifier.fillMaxWidth().then(submitOnEnter), secret = true)
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -368,10 +360,11 @@ internal fun LoginView(
                         value = code,
                         changed = { code = it },
                         hint = if (step is LoginStep.SmsCode) "短信验证码" else "图形验证码",
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().then(submitOnEnter),
                     )
-                    if (step is LoginStep.SmsCode) {
-                        val phone = (step as LoginStep.SmsCode).phoneHint
+                    val sms = step as? LoginStep.SmsCode
+                    if (sms != null) {
+                        val phone = sms.phoneHint
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -433,7 +426,7 @@ internal fun LoginView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Label("本机已记住的账号", 12, p.secondary, FontWeight.Medium)
-                        MonoLabel("${previous.size} SAVED", size = 10, color = p.secondary)
+                        Label("${previous.size} 个", size = 11, color = p.secondary, lines = 1)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         previous.forEach { name ->
@@ -468,9 +461,9 @@ internal fun LoginView(
                                 PixelCheckBadge(checked = true, sizeDp = 16.dp)
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Label("使用 $name", 13, p.text, FontWeight.SemiBold, lines = 1)
-                                    SpecimenMorseStrip(seed = name, modifier = Modifier.width(72.dp), barHeight = 3.dp)
+                                    SpecimenMorseStrip(seed = "SAVED-ACCOUNT-ROW", modifier = Modifier.width(72.dp), barHeight = 3.dp)
                                 }
-                                MonoLabel("恢复会话 ›", size = 11, color = p.secondary)
+                                Label("恢复会话 ›", size = 11, color = p.secondary, lines = 1)
                             }
                         }
                     }
