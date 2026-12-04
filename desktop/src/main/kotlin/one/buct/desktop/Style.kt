@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -106,7 +107,11 @@ internal val Palette.heroOrbWell: Color get() = if (isDark) Color(0xFF181715) el
 internal val Theme = staticCompositionLocalOf { palette(false) }
 internal val QuietMotion = staticCompositionLocalOf { false }
 internal val UiFont = staticCompositionLocalOf<FontFamily?> { null }
-internal val EditorialSerif: FontFamily = FontFamily.Serif
+internal val EditorialSerif: FontFamily by lazy {
+    val song = java.io.File(System.getenv("WINDIR") ?: "C:/Windows", "Fonts/simsun.ttc")
+    if (song.isFile) runCatching { FontFamily(Font(song)) }.getOrDefault(FontFamily.Serif)
+    else FontFamily.Serif
+}
 internal val shape = RoundedCornerShape(14.dp)
 internal val pillShape = RoundedCornerShape(10.dp)
 
