@@ -169,6 +169,7 @@ class CampusRepositoryTest {
                 req.url.encodedPath.contains("getJxz") -> Reply("""{"result":"1","data":{"jxz":"12","retStr":[{"xn":"2026","xq":"1","ksrq":"2026-09-01","jsrq":"2027-01-01","sfdqxq":"1"}]}}""")
                 req.url.queryParameter("title") == "stu_pe_score" -> Reply("""<table id="searchtermresults"><tr><td>2026</td><td>秋</td><td>模拟体育</td><td>88</td></tr></table>""")
                 req.url.queryParameter("title") == "stu_ht_score" -> Reply("<main id='mainContent'>暂无数据</main>")
+                req.url.encodedPath == "/cgi-bin/rad_user_info" -> Reply("""buctDesktopStatus({"error":"ok","user_name":"other-network-user","online_ip":"192.0.2.7","user_balance":88});""")
                 else -> error("Unexpected fixture")
             }
         }
@@ -177,7 +178,10 @@ class CampusRepositoryTest {
         assertTrue(provider.list(CampusModule.CALENDAR).single().detail.contains("第 12 周"))
         assertEquals("模拟体育", provider.list(CampusModule.SPORTS).single().title)
         assertTrue(provider.list(CampusModule.FITNESS).isEmpty())
-        for (module in listOf(CampusModule.CARD, CampusModule.ELECTRICITY, CampusModule.NETWORK_FEES)) {
+        val status = provider.list(CampusModule.NETWORK_FEES).single()
+        assertTrue(status.title.contains("已通过"))
+        assertFalse(status.toString().contains("other-network-user") || status.toString().contains("192.0.2.7") || status.toString().contains("88"))
+        for (module in listOf(CampusModule.CARD, CampusModule.ELECTRICITY)) {
             assertThrows(CampusUnavailable::class.java) { provider.list(module) }
         }
     }

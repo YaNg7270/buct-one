@@ -37,7 +37,7 @@ internal val weekdays=listOf("一","二","三","四","五","六","日")
         val w=monday?.let{Math.floorDiv(java.time.temporal.ChronoUnit.DAYS.between(it,d),7L).toInt()+1}?:week
         return courses.orEmpty().filter{it.day==d.dayOfWeek.value && ScheduleWeeks.parse(it.weeks).visibleIn(w)}.sortedBy{it.startPeriod}
     }
-    @Composable fun main(){
+    @Composable fun agenda(){
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
             Metric("今日课程",if(courses==null||monday==null)"—" else "${lessonsFor(date).size} 门",next?.name?:if(monday==null)"请先校准教学周" else "查看周课表",Modifier.weight(1f)){navigate(View.SCHEDULE)}
             Metric("本学期成绩",grades?.let{"${it.size} 门"}?:"—","查看成绩明细",Modifier.weight(1f)){navigate(View.GRADES)}
@@ -81,9 +81,9 @@ internal val weekdays=listOf("一","二","三","四","五","六","日")
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
         if(wide)Row(horizontalArrangement=Arrangement.spacedBy(16.dp)){
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(14.dp)){main()}
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(14.dp)){agenda()}
             Column(Modifier.width(272.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){calendar()}
-        }else {main();calendar()}
+        }else {agenda();calendar()}
     }
 }
 

@@ -114,8 +114,9 @@ private fun safeFailure(e: Exception) = when (e) {
         val notice = error.ifBlank { page?.notice.orEmpty() }
         if (notice.isNotBlank()) Label(notice, 12, p.secondary, lines = 3)
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            val contentWidth = maxWidth
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                CardBox(Modifier.width(if (maxWidth > 850.dp) 284.dp else (maxWidth * .34f).coerceIn(175.dp, 255.dp)).fillMaxHeight()) {
+                CardBox(Modifier.width(if (contentWidth > 850.dp) 284.dp else (contentWidth * .34f).coerceIn(175.dp, 255.dp)).fillMaxHeight()) {
                     Input(search, { search = it }, if (mail) "搜索邮件或发件人" else "搜索记录", Modifier.fillMaxWidth())
                     if (mail) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Action("全部", { onlyUnread = false }, primary = !onlyUnread)

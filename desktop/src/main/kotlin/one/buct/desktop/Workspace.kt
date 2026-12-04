@@ -91,8 +91,9 @@ import java.util.UUID
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(p.canvas)){
         val wide=maxWidth>=1110.dp
+        val navWidth=if(wide)208.dp else if(maxWidth<960.dp)150.dp else 184.dp
         Row(Modifier.fillMaxSize()){
-            Column(Modifier.width(if(wide)208.dp else if(maxWidth<960.dp)150.dp else 184.dp).fillMaxHeight().background(p.surface).padding(horizontal=12.dp,vertical=20.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            Column(Modifier.width(navWidth).fillMaxHeight().background(p.surface).padding(horizontal=12.dp,vertical=20.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                 Box(Modifier.padding(horizontal=10.dp,vertical=8.dp)){Brand()};Spacer(Modifier.height(14.dp))
                 View.entries.filter{it!=View.SETTINGS}.forEach{item->NavItem(item.title,item.icon,view==item){view=item;academicTool="";message=""}}
                 Spacer(Modifier.weight(1f));NavItem("设置","system",view==View.SETTINGS){view=View.SETTINGS;message=""}
@@ -105,9 +106,8 @@ import java.util.UUID
                 Row(Modifier.fillMaxWidth().height(54.dp).background(p.surface).padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                     Label(view.title,16,weight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
                     Tag(if(syncing)"正在同步" else state,true)
-                    if(view in listOf(View.HOME,View.SCHEDULE,View.GRADES)){
-                        Action(term.label,{termForm=true}); if(!demo)Action("同步教务",{refreshId++},enabled=!syncing)
-                    }
+                    if(view in listOf(View.HOME,View.SCHEDULE,View.GRADES,View.SERVICES))Action(term.label,{termForm=true})
+                    if(view in listOf(View.HOME,View.SCHEDULE,View.GRADES) && !demo)Action("同步教务",{refreshId++},enabled=!syncing)
                 }
                 if(message.isNotBlank())Row(Modifier.fillMaxWidth().background(p.tint).padding(horizontal=16.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
                     Label(message,12,p.text,modifier=Modifier.weight(1f),lines=4);Action("关闭",{message=""})
