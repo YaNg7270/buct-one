@@ -1,12 +1,33 @@
 package one.buct.desktop
 
-import androidx.compose.animation.*
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.*
-import androidx.compose.runtime.*
+import androidx.compose.material.Divider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -14,130 +35,393 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.buct.course.academic.AcademicGrade
 import com.buct.course.academic.AcademicScheduleEntry
-import kotlinx.coroutines.*
-import one.buct.desktop.campus.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import one.buct.desktop.campus.CampusModule
+import one.buct.desktop.campus.CampusRepository
+import one.buct.desktop.campus.DemoCampusProvider
+import one.buct.desktop.campus.LiveCampusProvider
 import one.buct.desktop.identity.DesktopIdentity
 import java.nio.file.Path
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
-@Composable internal fun Workspace(root:Path, identity:DesktopIdentity, account:String?,demo:Boolean,args:Array<String>,
-    mode:String,reduced:Boolean,trayOnClose:Boolean,setMode:(String)->Unit,setReduced:(Boolean)->Unit,setTray:(Boolean)->Unit,
-    openMini:()->Unit,updateMini:(String)->Unit,notify:(String)->Unit,switchUser:()->Unit,logout:()->Unit) {
-    val p=Theme.current;val scope=rememberCoroutineScope()
-    val user=if(demo)"demo" else requireNotNull(account)
-    val store=remember(user,demo){DeskStore(root,user,demo)}
-    val repo=remember(user,demo){CampusRepository(root.resolve("campus"),user,if(demo) DemoCampusProvider else LiveCampusProvider(identity.accountHttpClient(user)))}
-    var view by remember{mutableStateOf(args.firstOrNull{it.startsWith("--page=")}?.substringAfter('=')?.uppercase()?.let {runCatching {View.valueOf(it)}.getOrNull()}?:View.HOME)}
-    var term by remember{mutableStateOf(Term.today())}
-    var tasks by remember{mutableStateOf(emptyList<LocalTask>())}
-    var schedule by remember(term){mutableStateOf<List<AcademicScheduleEntry>?>(null)}
-    var personal by remember(term){mutableStateOf(emptyList<AcademicScheduleEntry>())}
-    var editPersonal by remember {mutableStateOf(false)}
-    val displaySchedule=if(schedule==null && personal.isEmpty()) null else schedule.orEmpty()+personal
-    var grades by remember(term){mutableStateOf<List<AcademicGrade>?>(null)}
-    var monday by remember(term){mutableStateOf<LocalDate?>(null)}
-    var dueForm by remember{mutableStateOf(false)}
-    var termForm by remember{mutableStateOf(false)}
-    var weekForm by remember{mutableStateOf(false)}
-    var service by remember{mutableStateOf(CampusModule.COURSES)}
-    var academicTool by remember {mutableStateOf("")}
-    var refreshId by remember(term){mutableStateOf(0)}
-    var syncing by remember(term){mutableStateOf(false)}
-    var state by remember(term){mutableStateOf(if(demo)"演示数据" else "尚未同步")}
-    var message by remember{mutableStateOf("")}
-    val date=LocalDate.now(campusZone)
-    var week by remember(term){mutableIntStateOf(1)}
-    LaunchedEffect(store){runCatching {withContext(Dispatchers.IO){store.tasks()}}.onSuccess{tasks=it}.onFailure{message="本机待办读取失败，请检查 Windows 用户与数据权限"}}
-    LaunchedEffect(store,term){runCatching{withContext(Dispatchers.IO){store.schedule(term,true).orEmpty()}}.onSuccess{personal=it}.onFailure{message="未能读取本机自定义课程"}}
-    LaunchedEffect(term,refreshId){
-        val selected=term
-        syncing=false
-        val stored=runCatching { withContext(Dispatchers.IO){Triple(store.schedule(selected),store.grades(selected),store.firstMonday(selected))} }
-        stored.onSuccess { (cs,gs,first)->
-            schedule=if(demo)Demo.courses else cs;grades=if(demo)Demo.grades else gs
-            monday=first ?: if(demo) date.minusDays((date.dayOfWeek.value-1).toLong()).minusWeeks(10) else null
-            if(refreshId==0)week=monday?.let{(ChronoUnit.DAYS.between(it,date)/7+1).toInt().coerceIn(1,25)}?:1
-            state=if(demo)"演示数据" else if(cs!=null||gs!=null)"本机缓存" else "尚未同步"
-        }.onFailure{message="无法读取当前账号的本机缓存"}
-        if(refreshId==0||demo)return@LaunchedEffect
-        syncing=true;val errors=mutableListOf<String>()
-        try {
-            val cs=withContext(Dispatchers.IO){runCatching {identity.schedule(user,selected.year,selected.semester).also {store.saveSchedule(selected,it)}}}
-            cs.onSuccess {schedule=it}.onFailure{errors += "课表：" + (it.message?:"同步失败")}
-            val gs=withContext(Dispatchers.IO){runCatching {identity.grades(user,selected.year,selected.semester).also{store.saveGrades(selected,it)}}}
-            gs.onSuccess {grades=it}.onFailure{errors += "成绩：" + (it.message?:"同步失败")}
-            state=if(errors.isEmpty())"已同步" else if(cs.isSuccess||gs.isSuccess)"部分已同步" else if(schedule!=null||grades!=null)"本机缓存" else "尚未同步"
-            message=if(errors.isEmpty())"课表和成绩已同步" else errors.joinToString("  ·  ")
-        }finally{syncing=false}
+@Composable
+internal fun Workspace(
+    root: Path,
+    identity: DesktopIdentity,
+    account: String?,
+    demo: Boolean,
+    args: Array<String>,
+    mode: String,
+    reduced: Boolean,
+    trayOnClose: Boolean,
+    setMode: (String) -> Unit,
+    setReduced: (Boolean) -> Unit,
+    setTray: (Boolean) -> Unit,
+    openMini: () -> Unit,
+    updateMini: (String) -> Unit,
+    notify: (String) -> Unit,
+    switchUser: () -> Unit,
+    logout: () -> Unit,
+) {
+    val p = Theme.current
+    val scope = rememberCoroutineScope()
+    val user = if (demo) "demo" else requireNotNull(account)
+    val store = remember(user, demo) { DeskStore(root, user, demo) }
+    val repo = remember(user, demo) {
+        CampusRepository(
+            root.resolve("campus"),
+            user,
+            if (demo) DemoCampusProvider else LiveCampusProvider(identity.accountHttpClient(user)),
+        )
     }
-    fun persist(next:List<LocalTask>):Boolean =
-        runCatching {store.saveTasks(next)}.onSuccess{tasks=next}.onFailure{message="保存失败，请检查磁盘空间"}.isSuccess
-    val todayWeek=monday?.let{Math.floorDiv(ChronoUnit.DAYS.between(it,date),7L).toInt()+1}
-    val todayCourses=displaySchedule.orEmpty().filter{it.day==date.dayOfWeek.value && todayWeek!=null && com.buct.course.schedule.ScheduleWeeks.parse(it.weeks).visibleIn(todayWeek)}.sortedBy{it.startPeriod}
-    val next=todayCourses.firstOrNull{periodEnds.getOrNull(it.endPeriod-1)?.let(LocalTime::parse)?.isAfter(LocalTime.now(campusZone))==true}
-    LaunchedEffect(next,tasks,monday,week){
-        val event=if(monday!=null && next!=null) "${next.name} · ${next.location}" else tasks.filter{!it.done}.minByOrNull{it.due}?.let{"${it.title}  ·  ${it.due}"}?:"暂无待办事项"
+    var view by remember {
+        mutableStateOf(
+            args.firstOrNull { it.startsWith("--page=") }
+                ?.substringAfter('=')
+                ?.uppercase()
+                ?.let { runCatching { View.valueOf(it) }.getOrNull() }
+                ?: View.HOME
+        )
+    }
+    var term by remember { mutableStateOf(Term.today()) }
+    var tasks by remember { mutableStateOf(emptyList<LocalTask>()) }
+    var schedule by remember(term) { mutableStateOf<List<AcademicScheduleEntry>?>(null) }
+    var personal by remember(term) { mutableStateOf(emptyList<AcademicScheduleEntry>()) }
+    var editPersonal by remember { mutableStateOf(false) }
+    val displaySchedule = if (schedule == null && personal.isEmpty()) null else schedule.orEmpty() + personal
+    var grades by remember(term) { mutableStateOf<List<AcademicGrade>?>(null) }
+    var monday by remember(term) { mutableStateOf<LocalDate?>(null) }
+    var dueForm by remember { mutableStateOf(false) }
+    var termForm by remember { mutableStateOf(false) }
+    var weekForm by remember { mutableStateOf(false) }
+    var service by remember { mutableStateOf(CampusModule.COURSES) }
+    var academicTool by remember { mutableStateOf("") }
+    var refreshId by remember(term) { mutableStateOf(0) }
+    var syncing by remember(term) { mutableStateOf(false) }
+    var state by remember(term) { mutableStateOf(if (demo) "演示数据" else "尚未同步") }
+    var message by remember { mutableStateOf("") }
+    val date = LocalDate.now(campusZone)
+    var week by remember(term) { mutableIntStateOf(1) }
+
+    LaunchedEffect(store) {
+        runCatching { withContext(Dispatchers.IO) { store.tasks() } }
+            .onSuccess { tasks = it }
+            .onFailure { message = "本机待办读取失败，请检查 Windows 用户与数据权限" }
+    }
+    LaunchedEffect(store, term) {
+        runCatching { withContext(Dispatchers.IO) { store.schedule(term, true).orEmpty() } }
+            .onSuccess { personal = it }
+            .onFailure { message = "未能读取本机自定义课程" }
+    }
+    LaunchedEffect(term, refreshId) {
+        val selected = term
+        syncing = false
+        val stored = runCatching {
+            withContext(Dispatchers.IO) {
+                Triple(store.schedule(selected), store.grades(selected), store.firstMonday(selected))
+            }
+        }
+        stored.onSuccess { (cs, gs, first) ->
+            schedule = if (demo) Demo.courses else cs
+            grades = if (demo) Demo.grades else gs
+            monday = first ?: if (demo) date.minusDays((date.dayOfWeek.value - 1).toLong()).minusWeeks(10) else null
+            if (refreshId == 0) {
+                week = monday?.let { (ChronoUnit.DAYS.between(it, date) / 7 + 1).toInt().coerceIn(1, 25) } ?: 1
+            }
+            state = if (demo) "演示数据" else if (cs != null || gs != null) "本机缓存" else "尚未同步"
+        }.onFailure { message = "无法读取当前账号的本机缓存" }
+        if (refreshId == 0 || demo) return@LaunchedEffect
+        syncing = true
+        val errors = mutableListOf<String>()
+        try {
+            val cs = withContext(Dispatchers.IO) {
+                runCatching { identity.schedule(user, selected.year, selected.semester).also { store.saveSchedule(selected, it) } }
+            }
+            cs.onSuccess { schedule = it }.onFailure { errors += "课表：" + (it.message ?: "同步失败") }
+            val gs = withContext(Dispatchers.IO) {
+                runCatching { identity.grades(user, selected.year, selected.semester).also { store.saveGrades(selected, it) } }
+            }
+            gs.onSuccess { grades = it }.onFailure { errors += "成绩：" + (it.message ?: "同步失败") }
+            state = if (errors.isEmpty()) "已同步"
+            else if (cs.isSuccess || gs.isSuccess) "部分已同步"
+            else if (schedule != null || grades != null) "本机缓存"
+            else "尚未同步"
+            message = if (errors.isEmpty()) "课表和成绩已同步" else errors.joinToString("  ·  ")
+        } finally {
+            syncing = false
+        }
+    }
+
+    fun persist(next: List<LocalTask>): Boolean =
+        runCatching { store.saveTasks(next) }
+            .onSuccess { tasks = next }
+            .onFailure { message = "保存失败，请检查磁盘空间" }
+            .isSuccess
+
+    val todayWeek = monday?.let { Math.floorDiv(ChronoUnit.DAYS.between(it, date), 7L).toInt() + 1 }
+    val todayCourses = displaySchedule.orEmpty()
+        .filter { it.day == date.dayOfWeek.value && todayWeek != null && com.buct.course.schedule.ScheduleWeeks.parse(it.weeks).visibleIn(todayWeek) }
+        .sortedBy { it.startPeriod }
+    val next = todayCourses.firstOrNull {
+        periodEnds.getOrNull(it.endPeriod - 1)?.let(LocalTime::parse)?.isAfter(LocalTime.now(campusZone)) == true
+    }
+
+    LaunchedEffect(next, tasks, monday, week) {
+        val event = if (monday != null && next != null) {
+            "${next.name} · ${next.location}"
+        } else {
+            tasks.filter { !it.done }.minByOrNull { it.due }?.let { "${it.title}  ·  ${it.due}" } ?: "暂无待办事项"
+        }
         updateMini(event)
     }
+
     val currentTasks by rememberUpdatedState(tasks)
-    LaunchedEffect(user,demo,trayOnClose){
-        if(demo||!trayOnClose)return@LaunchedEffect
-        var last:LocalDate?=null
-        while(isActive){
-            val now=LocalDate.now(campusZone);val due=currentTasks.filter{!it.done && it.due==now}
-            if(last!=now && due.isNotEmpty()){notify("今天到期的待办有 ${due.size} 项");last=now}
+    LaunchedEffect(user, demo, trayOnClose) {
+        if (demo || !trayOnClose) return@LaunchedEffect
+        var last: LocalDate? = null
+        while (isActive) {
+            val now = LocalDate.now(campusZone)
+            val due = currentTasks.filter { !it.done && it.due == now }
+            if (last != now && due.isNotEmpty()) {
+                notify("今天到期的待办有 ${due.size} 项")
+                last = now
+            }
             delay(60_000)
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize().background(p.canvas)){
-        val wide=maxWidth>=1110.dp
-        val navWidth=if(wide)208.dp else if(maxWidth<960.dp)150.dp else 184.dp
-        Row(Modifier.fillMaxSize()){
-            Column(Modifier.width(navWidth).fillMaxHeight().background(p.surface).padding(horizontal=12.dp,vertical=20.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                Box(Modifier.padding(horizontal=10.dp,vertical=8.dp)){Brand()};Spacer(Modifier.height(14.dp))
-                View.entries.filter{it!=View.SETTINGS}.forEach{item->NavItem(item.title,item.icon,view==item){view=item;academicTool="";message=""}}
-                Spacer(Modifier.weight(1f));NavItem("设置","system",view==View.SETTINGS){view=View.SETTINGS;message=""}
-                Divider(color=p.border,modifier=Modifier.padding(vertical=8.dp))
-                Label(if(demo)"演示工作区" else user,13,weight=FontWeight.SemiBold,modifier=Modifier.padding(start=10.dp))
-                Label(if(demo)"虚构校园数据" else "当前登录账号",11,p.secondary,modifier=Modifier.padding(start=10.dp))
+
+    val syncOrbMode = when {
+        syncing -> OrbMode.RIPPLE
+        state == "已同步" || state == "演示数据" -> OrbMode.MOON
+        else -> OrbMode.DRAPE
+    }
+    val syncOrbState = when {
+        syncing -> OrbState.THINKING
+        state == "已同步" || state == "演示数据" -> OrbState.DONE
+        state == "部分已同步" -> OrbState.SEARCHING
+        else -> OrbState.IDLE
+    }
+    val syncStep = when {
+        syncing -> 3
+        state == "已同步" -> 5
+        state == "部分已同步" -> 4
+        state == "本机缓存" || state == "演示数据" -> 2
+        else -> 0
+    }
+    val routeIndex = "%02d".format(java.util.Locale.ROOT, View.entries.indexOf(view).coerceAtLeast(0) + 1)
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(p.canvas)) {
+        val maxW = maxWidth
+        val wide = maxW >= 1110.dp
+        val compact = maxW < 960.dp
+        val navWidth = when {
+            maxW >= 1260.dp -> 218.dp
+            compact -> 158.dp
+            else -> 188.dp
+        }
+
+        Row(Modifier.fillMaxSize()) {
+            // Architectural left navigation rail
+            Column(
+                Modifier
+                    .width(navWidth)
+                    .fillMaxHeight()
+                    .background(p.surface)
+                    .padding(horizontal = 12.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) { Brand() }
+                SpecimenHatchBar(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), height = 5.dp)
+
+                View.entries.filter { it != View.SETTINGS }.forEach { item ->
+                    NavItem(item.title, item.icon, view == item) {
+                        view = item
+                        academicTool = ""
+                        message = ""
+                    }
+                }
+
+                Spacer(Modifier.weight(1f))
+                NavItem("设置", "system", view == View.SETTINGS) {
+                    view = View.SETTINGS
+                    message = ""
+                }
+                Spacer(Modifier.height(6.dp))
+
+                // Bottom Account Specimen Pass inspired by Micrographics and Artifacts
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.specimenSurface)
+                        .border(1.dp, p.border, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 11.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SpecimenBeacon(
+                            color = if (demo) p.ditherB else p.good,
+                            diameter = 10.dp,
+                        )
+                        Label(if (demo) "演示工作区" else user, 12, p.text, FontWeight.SemiBold, modifier = Modifier.weight(1f), lines = 1)
+                    }
+                    MonoLabel(if (demo) "DEMO / SANDBOX" else "WIN / LOCAL USER", size = 9, color = p.secondary)
+                    SpecimenMorseStrip(seed = user, barHeight = 3.dp)
+                }
             }
+
             Box(Modifier.width(1.dp).fillMaxHeight().background(p.border))
-            Column(Modifier.weight(1f).fillMaxHeight()){
-                Row(Modifier.fillMaxWidth().height(54.dp).background(p.surface).padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                    Label(view.title,16,weight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
-                    Tag(if(syncing)"正在同步" else state,true)
-                    if(view in listOf(View.HOME,View.SCHEDULE,View.GRADES,View.SERVICES))Action(term.label,{termForm=true})
-                    if(view in listOf(View.HOME,View.SCHEDULE,View.GRADES) && !demo)Action("同步教务",{refreshId++},enabled=!syncing)
+
+            // Main content shell
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                // Top Telemetry Header Bar
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(58.dp)
+                        .background(p.surface)
+                        .padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MonoLabel(routeIndex, size = 11, color = p.signal, weight = FontWeight.Bold)
+                        Box(Modifier.width(1.dp).height(14.dp).background(p.border))
+                        Label(view.title, 16, p.text, FontWeight.Bold, lines = 1)
+                    }
+
+                    OrbStatusSlot(
+                        mode = syncOrbMode,
+                        state = syncOrbState,
+                        label = if (syncing) "正在同步" else state,
+                        stepIndex = syncStep,
+                        compact = compact,
+                    )
+
+                    if (view in listOf(View.HOME, View.SCHEDULE, View.GRADES, View.SERVICES)) {
+                        Action(term.label, { termForm = true })
+                    }
+                    if (view in listOf(View.HOME, View.SCHEDULE, View.GRADES) && !demo) {
+                        Action(
+                            label = if (syncing) "同步中…" else "同步教务",
+                            onClick = { refreshId++ },
+                            primary = !syncing && state == "尚未同步",
+                            enabled = !syncing,
+                        )
+                    }
                 }
-                if(message.isNotBlank())Row(Modifier.fillMaxWidth().background(p.tint).padding(horizontal=16.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
-                    Label(message,12,p.text,modifier=Modifier.weight(1f),lines=4);Action("关闭",{message=""})
+                Divider(color = p.border)
+
+                if (message.isNotBlank()) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(p.tint)
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(Modifier.width(3.dp).height(18.dp).background(p.signal, RoundedCornerShape(2.dp)))
+                        Label(message, 12, p.text, modifier = Modifier.weight(1f), lines = 4)
+                        Action("关闭", { message = "" })
+                    }
+                    Divider(color = p.border)
                 }
-                val animate=if(QuietMotion.current)0 else 140
-                Crossfade(targetState=view,animationSpec=tween(animate),modifier=Modifier.weight(1f)){screen->
-                    when(screen){
-                        View.HOME->Dashboard(wide,displaySchedule,grades,tasks,week,date,monday,next,{view=it},{dueForm=true},openMini,
-                            toggle={id->persist(tasks.map{if(it.id==id)it.copy(done=!it.done) else it})})
-                        View.SCHEDULE->ScheduleView(displaySchedule,week,{week=it},monday,{weekForm=true},wide,{text->message=text},{editPersonal=true})
-                        View.GRADES->GradesView(grades)
-                        View.TASKS->TasksView(tasks,repo,{dueForm=true},{id->persist(tasks.map{if(it.id==id)it.copy(done=!it.done)else it})},
-                            importTasks={added->persist((tasks+added).distinctBy{it.id})},notify={message=it})
-                        View.MAIL->CampusBrowser(repo,CampusModule.MAIL)
-                        View.SERVICES->ServicesView(repo,service,{service=it;academicTool=""},academicTool,{academicTool=it},identity,user,term,demo,root)
-                        View.SETTINGS->SettingsView(mode,reduced,trayOnClose,setMode,setReduced,setTray,openMini,switchUser,logout,demo)
+
+                val animate = if (QuietMotion.current) 0 else 150
+                Crossfade(targetState = view, animationSpec = tween(animate), modifier = Modifier.weight(1f), label = "viewCrossfade") { screen ->
+                    when (screen) {
+                        View.HOME -> Dashboard(
+                            wide = wide,
+                            courses = displaySchedule,
+                            grades = grades,
+                            tasks = tasks,
+                            week = week,
+                            date = date,
+                            monday = monday,
+                            next = next,
+                            navigate = { view = it },
+                            newTask = { dueForm = true },
+                            mini = openMini,
+                            toggle = { id -> persist(tasks.map { if (it.id == id) it.copy(done = !it.done) else it }) },
+                            syncing = syncing,
+                            syncState = state,
+                        )
+                        View.SCHEDULE -> ScheduleView(
+                            courses = displaySchedule,
+                            week = week,
+                            setWeek = { week = it },
+                            monday = monday,
+                            setMonday = { weekForm = true },
+                            wide = wide,
+                            report = { text -> message = text },
+                            edit = { editPersonal = true },
+                        )
+                        View.GRADES -> GradesView(grades)
+                        View.TASKS -> TasksView(
+                            tasks,
+                            repo,
+                            { dueForm = true },
+                            { id -> persist(tasks.map { if (it.id == id) it.copy(done = !it.done) else it }) },
+                            importTasks = { added -> persist((tasks + added).distinctBy { it.id }) },
+                            notify = { message = it },
+                        )
+                        View.MAIL -> Box(Modifier.fillMaxSize().padding(18.dp)) {
+                            CampusBrowser(repo, CampusModule.MAIL)
+                        }
+                        View.SERVICES -> ServicesView(
+                            repo,
+                            service,
+                            { service = it; academicTool = "" },
+                            academicTool,
+                            { academicTool = it },
+                            identity,
+                            user,
+                            term,
+                            demo,
+                            root,
+                        )
+                        View.SETTINGS -> SettingsView(mode, reduced, trayOnClose, setMode, setReduced, setTray, openMini, switchUser, logout, demo)
                     }
                 }
             }
         }
     }
-    if(dueForm)TaskDialog({dueForm=false}){title,due->if(persist(tasks+LocalTask(UUID.randomUUID().toString(),title,due)))dueForm=false}
-    if(editPersonal)PersonalCourses(personal,{editPersonal=false}){rows->store.saveSchedule(term,rows,true);personal=rows}
-    if(termForm)TermDialog(term,{termForm=false}){term=it;termForm=false}
-    if(weekForm)DateDialog("第一教学周的周一",monday?:date.with(java.time.DayOfWeek.MONDAY),{weekForm=false}){d->
-        require(d.dayOfWeek==java.time.DayOfWeek.MONDAY){"请选择周一"};store.setFirstMonday(term,d);monday=d;week=(ChronoUnit.DAYS.between(d,date)/7+1).toInt().coerceIn(1,25);weekForm=false
+
+    if (dueForm) {
+        TaskDialog({ dueForm = false }) { title, due ->
+            if (persist(tasks + LocalTask(UUID.randomUUID().toString(), title, due))) dueForm = false
+        }
+    }
+    if (editPersonal) {
+        PersonalCourses(personal, { editPersonal = false }) { rows ->
+            store.saveSchedule(term, rows, true)
+            personal = rows
+        }
+    }
+    if (termForm) {
+        TermDialog(term, { termForm = false }) {
+            term = it
+            termForm = false
+        }
+    }
+    if (weekForm) {
+        DateDialog("第一教学周的周一", monday ?: date.with(java.time.DayOfWeek.MONDAY), { weekForm = false }) { d ->
+            require(d.dayOfWeek == java.time.DayOfWeek.MONDAY) { "请选择周一" }
+            store.setFirstMonday(term, d)
+            monday = d
+            week = (ChronoUnit.DAYS.between(d, date) / 7 + 1).toInt().coerceIn(1, 25)
+            weekForm = false
+        }
     }
 }
-
