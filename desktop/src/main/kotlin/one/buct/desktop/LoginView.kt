@@ -44,6 +44,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -124,15 +125,15 @@ internal fun LoginView(
         is LoginStep.SmsCode -> "短信核验"
         is LoginStep.SignedIn -> "已完成"
     }
-    val stageLabel = when {
+    val activeStageLabel = when {
         busy -> "连接认证"
         step is LoginStep.SmsCode -> "短信核验"
         step != null -> "图形核验"
-        else -> "待命就绪"
+        else -> null
     }
 
     @Composable
-    fun identityShowcase(modifier: Modifier, compact: Boolean = false) {
+    fun identityShowcase(modifier: Modifier, compact: Boolean = false, libraryHeightCap: Dp = 224.dp) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -140,7 +141,9 @@ internal fun LoginView(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Brand()
-                Tag(stageLabel, active = busy || step != null)
+                if (activeStageLabel != null) {
+                    Tag(activeStageLabel, active = true)
+                }
             }
 
             // Changping Campus Library real architectural line drawing (art/library-paper.jpg, dark-ink mapped at night)
@@ -148,7 +151,7 @@ internal fun LoginView(
                 placement = CampusArtPlacement.LOGIN_LIBRARY,
                 compact = compact,
                 minHeight = 258.dp,
-                photoHeightCompact = 152.dp,
+                photoHeightCompact = libraryHeightCap,
                 textFraction = 0.56f,
             ) { cover ->
                 Label("Windows 桌面工作台", size = 12, color = cover.accent, weight = FontWeight.SemiBold, lines = 1)
@@ -227,8 +230,6 @@ internal fun LoginView(
                     .padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                SpecimenPunchHeader(count = 13, accentIndex = if (step == null) 1 else 6, barHeight = 10.dp)
-
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -411,6 +412,12 @@ internal fun LoginView(
     BoxWithConstraints(Modifier.fillMaxSize().background(p.canvas)) {
         val maxW = maxWidth
         val wide = maxW >= 880.dp
+        val shortWindow = maxHeight < 660.dp
+        val libraryHeightCap = when {
+            shortWindow -> 166.dp
+            !wide -> 168.dp
+            else -> 224.dp
+        }
         val pad = if (wide) 32.dp else 20.dp
 
         Box(
@@ -426,7 +433,7 @@ internal fun LoginView(
                     horizontalArrangement = Arrangement.spacedBy(26.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    identityShowcase(Modifier.weight(1.12f), compact = false)
+                    identityShowcase(Modifier.weight(1.12f), compact = false, libraryHeightCap = libraryHeightCap)
                     authPassCard(Modifier.weight(0.88f).widthIn(max = 450.dp))
                 }
             } else {
@@ -434,7 +441,7 @@ internal fun LoginView(
                     Modifier.widthIn(max = 520.dp).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    identityShowcase(Modifier.fillMaxWidth(), compact = true)
+                    identityShowcase(Modifier.fillMaxWidth(), compact = true, libraryHeightCap = libraryHeightCap)
                     authPassCard(Modifier.fillMaxWidth())
                 }
             }

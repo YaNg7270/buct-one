@@ -1,5 +1,6 @@
 package one.buct.desktop
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,18 +27,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import org.jetbrains.skia.Image as SkiaImage
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Approved campus architectural drawing placements and classpath resource contracts.
@@ -204,7 +212,8 @@ internal fun EditorialCoverSurface(
     }
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val stacked = compact || maxWidth < 600.dp
+        val isLoginLibrary = placement == CampusArtPlacement.LOGIN_LIBRARY
+        val stacked = isLoginLibrary || compact || maxWidth < 600.dp
 
         if (!stacked) {
             Box(
@@ -261,21 +270,36 @@ internal fun EditorialCoverSurface(
                     .border(1.dp, frameBorder, coverShape),
             ) {
                 if (artwork != null) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(photoHeightCompact)
-                            .background(paperBase),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Image(
-                            bitmap = artwork,
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            alignment = Alignment.Center,
+                    if (isLoginLibrary) {
+                        val maxArtH = photoHeightCompact.coerceAtLeast(140.dp)
+                        val minArtH = minOf(176.dp, maxArtH)
+                        val artHeight = if (compact) maxArtH else (maxWidth * 0.41f).coerceIn(minArtH, maxArtH)
+                        LoginLibraryArtwork(
+                            artwork = artwork,
+                            paperBase = paperBase,
                             colorFilter = imageFilter,
-                            modifier = Modifier.matchParentSize().padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(artHeight)
+                                .background(paperBase),
                         )
+                    } else {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(photoHeightCompact)
+                                .background(paperBase),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                bitmap = artwork,
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                alignment = Alignment.Center,
+                                colorFilter = imageFilter,
+                                modifier = Modifier.matchParentSize().padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
                     }
                     Divider(color = frameBorder.copy(alpha = 0.7f))
                 }
@@ -290,6 +314,88 @@ internal fun EditorialCoverSurface(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LoginLibraryArtwork(
+    artwork: ImageBitmap,
+    paperBase: Color,
+    colorFilter: ColorFilter?,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier) {
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
+        val imgW = artwork.width
+        val imgH = artwork.height
+        if (imgW <= 0 || imgH <= 0) return@Canvas
+
+        // Constrained strictly to LOGIN_LIBRARY: trim the authored 2.4:1 image's built-in
+        // left paper blank while preserving the full library roofline, facade, and trees.
+        val srcX = (imgW * 0.21f).roundToInt().coerceIn(0, (imgW - 1).coerceAtLeast(0))
+        val srcY = (imgH * 0.08f).roundToInt().coerceIn(0, (imgH - 1).coerceAtLeast(0))
+        val srcW = (imgW - srcX).coerceAtLeast(1)
+        val srcH = (imgH * 0.88f).roundToInt().coerceIn(1, (imgH - srcY).coerceAtLeast(1))
+
+        val padY = 6.dp.toPx()
+        val maxDstW = (size.width * 0.86f).coerceAtLeast(1f)
+        val maxDstH = (size.height - padY * 2f).coerceAtLeast(1f)
+        val scale = min(maxDstW / srcW.toFloat(), maxDstH / srcH.toFloat())
+        val dstW = (srcW * scale).roundToInt().coerceAtLeast(1)
+        val dstH = (srcH * scale).roundToInt().coerceAtLeast(1)
+        val dstX = ((size.width - dstW) * 0.5f).roundToInt()
+        val dstY = ((size.height - dstH) * 0.5f).roundToInt()
+
+        drawImage(
+            image = artwork,
+            srcOffset = IntOffset(srcX, srcY),
+            srcSize = IntSize(srcW, srcH),
+            dstOffset = IntOffset(dstX, dstY),
+            dstSize = IntSize(dstW, dstH),
+            colorFilter = colorFilter,
+            filterQuality = FilterQuality.High,
+        )
+
+        // Subtle outer margin feather strictly over blank paper edges to hide JPEG edge seam.
+        val leftFeather = (dstW * 0.04f).coerceIn(1f, 14.dp.toPx().coerceAtMost(dstW.toFloat()))
+        val rightFeather = 6.dp.toPx().coerceIn(1f, (dstW * 0.03f).coerceAtLeast(1f))
+        val vertFeather = 6.dp.toPx().coerceIn(1f, (dstH * 0.05f).coerceAtLeast(1f))
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(paperBase, Color.Transparent),
+                startX = dstX.toFloat(),
+                endX = dstX + leftFeather,
+            ),
+            topLeft = Offset(dstX.toFloat(), dstY.toFloat()),
+            size = Size(leftFeather, dstH.toFloat()),
+        )
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(Color.Transparent, paperBase),
+                startX = dstX + dstW - rightFeather,
+                endX = (dstX + dstW).toFloat(),
+            ),
+            topLeft = Offset(dstX + dstW - rightFeather, dstY.toFloat()),
+            size = Size(rightFeather, dstH.toFloat()),
+        )
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(paperBase, Color.Transparent),
+                startY = dstY.toFloat(),
+                endY = dstY + vertFeather,
+            ),
+            topLeft = Offset(dstX.toFloat(), dstY.toFloat()),
+            size = Size(dstW.toFloat(), vertFeather),
+        )
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color.Transparent, paperBase),
+                startY = dstY + dstH - vertFeather,
+                endY = (dstY + dstH).toFloat(),
+            ),
+            topLeft = Offset(dstX.toFloat(), dstY + dstH - vertFeather),
+            size = Size(dstW.toFloat(), vertFeather),
+        )
     }
 }
 
