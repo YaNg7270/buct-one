@@ -19,9 +19,9 @@ import com.buct.course.model.SchoolConfig
 import com.buct.course.network.CourseApiClient
 import com.buct.course.ui.screen.LoginScreen
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import com.buct.course.ui.theme.CourseSelectorTheme
-import com.buct.course.utils.CourseParser
 import com.buct.course.login.BuctSmsLoginManager
 import com.buct.course.login.BuctSsoLoginManager
 import com.buct.course.login.BuctWebAuthnManager
@@ -29,6 +29,9 @@ import com.buct.course.login.PasswordLoginCallback
 import com.buct.course.login.PasswordLoginGateway
 import com.buct.course.login.PasswordLoginGatewayFactory
 import com.buct.course.academic.AcademicGatewayFactory
+import com.buct.course.academic.LegacyProfileResult
+import com.buct.course.academic.validLegacyProfileOrigin
+import com.buct.course.academic.validateLegacyProfile
 import com.buct.course.academic.AcademicPasswordLoginGateway
 import com.buct.course.AcademicWebViewActivity
 import androidx.biometric.BiometricManager
@@ -97,6 +100,7 @@ class LoginActivity : androidx.fragment.app.FragmentActivity() {
     private var smsCodeSentState by mutableStateOf(false)
     private var smsCaptchaBytes by mutableStateOf<ByteArray?>(null)
     private var smsInFlight = false
+    private var smsValidationUsername = ""
     private var smsClient: okhttp3.OkHttpClient? = null
     private var smsCookieJar: okhttp3.CookieJar? = null
     private val smsUa = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Mobile Safari/537.36"
@@ -430,9 +434,9 @@ class LoginActivity : androidx.fragment.app.FragmentActivity() {
                 passkeyNeedPassword = false
                 passkeyNeedCaptcha = false
                 Log.d("BuctPasskey", "passkey login success, cookie len=${cookie.length}")
-                val school = selectedLoginSchool ?: return@runOnUiThread
+                val school = selectedLoginSchool?.takeIf { it.id == "buct" } ?: return@runOnUiThread
                 pendingPasswordLogin = false
-                performLoginValidation(school, cookie)
+                performLoginValidation(school, cookie, expectedUsername = pendingPasskeyUsername)
             }
         }
 
@@ -715,6 +719,7 @@ class LoginActivity : androidx.fragment.app.FragmentActivity() {
         errorMessage = null
         smsCaptchaBytes = null
         smsCodeSentState = false
+        smsValidationUsername = username.trim()
         BuctSmsLoginManager.get().startLogin(username, smsCallback)
     }
 
@@ -761,9 +766,11 @@ class LoginActivity : androidx.fragment.app.FragmentActivity() {
                 smsInFlight = false
                 smsCodeSentState = false
                 smsCaptchaBytes = null
-                val school = selectedLoginSchool ?: return@runOnUiThread
+                val school = selectedLoginSchool?.takeIf { it.id == "buct" } ?: return@runOnUiThread
                 pendingPasswordLogin = false
-                performLoginValidation(school, cookie)
+                val username = smsValidationUsername
+                smsValidationUsername = ""
+                performLoginValidation(school, cookie, expectedUsername = username)
             }
         }
 
@@ -852,7 +859,7 @@ class LoginActivity : androidx.fragment.app.FragmentActivity() {
         performLoginValidation(currentSchool, cookieStr)
     }
     
-    private fun performLoginValidation(currentSchool: SchoolConfig, cookieStr: String) {
+    private fun performLoginValidation(currentSchool: SchoolConfig, cookieStr: String, expectedUsername: String? = null) {
         val generation = ++academicValidationGeneration
         validationCall?.cancel()
         validationJob?.cancel()
@@ -898,93 +905,66 @@ class LoginActivity : androidx.fragment.app.FragmentActivity() {
             }
             return
         }
-        // 1. Set Cookie
-        CourseApiClient.getInstance().setCookie(currentSchool.baseUrl, cookieStr.trim(), validationKey)
+        val infoUrl = currentSchool.studentInfoUrl.toHttpUrlOrNull()
+        val menuUrl = (currentSchool.fullBasePath + "/xtgl/index_initMenu.html").toHttpUrlOrNull()
+        if (infoUrl == null || menuUrl == null || !validLegacyProfileOrigin(currentSchool.id, infoUrl) ||
+            menuUrl.scheme != infoUrl.scheme || menuUrl.host != infoUrl.host || menuUrl.port != infoUrl.port) {
+            isLoading = false
+            errorMessage = "学校教务资料地址无效，请检查学校设置"
+            discardPendingPasswordLogin()
+            return
+        }
+        val expectedId = (expectedUsername ?: pendingPasswordUsername.takeIf { pendingPasswordLogin }).orEmpty().trim()
+        val api = CourseApiClient.getInstance()
+        api.setCookie(currentSchool.baseUrl, cookieStr.trim(), validationKey)
 
-        // 2. Validate Cookie
-        validationCall = CourseApiClient.getInstance().validateCookie(currentSchool, validationKey, object : Callback {
+        fun profileCallback(priorName: String? = null): Callback = object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 runOnUiThread {
                     if (generation != academicValidationGeneration || isFinishing || isDestroyed) return@runOnUiThread
                     isLoading = false
-                    errorMessage = "网络请求失败: ${e.message}"
+                    errorMessage = "教务资料读取失败，请检查网络后重试"
                     discardPendingPasswordLogin()
                 }
             }
 
             override fun onResponse(call: Call, response: Response) {
-                val html = response.body?.string() ?: ""
-                
-                // 3. Logic to check success
-                val isLoginPage = html.contains("用户登录") ||
-                        html.contains("登 录") ||
-                        html.contains("统一身份认证") ||
-                        html.contains("请先登录")
-
-                val name = CourseParser.parseStudentName(html)
-                val studentId = CourseParser.parseStudentId(html)
-                val hasWelcomeSign = html.contains("欢迎您") ||
-                        html.contains("退出") ||
-                        html.contains("xsxxwh") ||
-                        html.contains("index_initMenu")
-
-                val success = !isLoginPage && (name != null || hasWelcomeSign)
-
+                val result = try {
+                    response.use {
+                        validateLegacyProfile(if (priorName == null) infoUrl else menuUrl, it.request.url,
+                            it.code, it.priorResponse != null, it.body?.string().orEmpty(), expectedId, priorName)
+                    }
+                } catch (failure: IOException) {
+                    onFailure(call, failure)
+                    return
+                }
                 runOnUiThread {
                     if (generation != academicValidationGeneration || isFinishing || isDestroyed) return@runOnUiThread
-                    isLoading = false
-                    if (success) {
-                        val userManager = UserManager.getInstance()
-                        if (selectedLoginSchool?.id != currentSchool.id) {
-                            errorMessage = "学校已切换，请重新登录"
-                            discardPendingPasswordLogin()
-                            return@runOnUiThread
-                        }
-                        val studentNameParsed = name ?: "同学"
-                        val studentIdParsed = studentId ?: ""
-                        
-                        // 保存信息
-                        bindingStudentName = studentNameParsed
-                        bindingStudentId = studentIdParsed
-                        
-                        val maxStudents = com.buct.course.manager.StudentLimitManager.MAX_STUDENTS
-                        val bindingCheck = com.buct.course.manager.StudentLimitManager.checkCanUseStudent(
-                            context = this@LoginActivity,
-                            schoolId = currentSchool.id,
-                            studentName = studentNameParsed,
-                            studentId = studentIdParsed
-                        )
-
-                        if (!bindingCheck.allowed) {
-                            errorMessage = bindingCheck.reason
-                            discardPendingPasswordLogin()
-                            return@runOnUiThread
-                        }
-
-                        if (bindingCheck.alreadyBound) {
-                            proceedToMain(userManager, studentNameParsed, cookieStr)
-                            return@runOnUiThread
-                        }
-
-                        bindingStudentName = studentNameParsed
-                        bindingStudentId = studentIdParsed
-                        bindingMaxStudents = maxStudents
-                        bindingUsedNames = bindingCheck.usedNames
-                        bindingUsedCount = bindingCheck.usedCount
-                        pendingCookie = cookieStr
-                        showBindingDialog = true
-
-                    } else {
+                    if (selectedLoginSchool?.id != currentSchool.id) {
+                        isLoading = false
+                        errorMessage = "学校已切换，请重新登录"
                         discardPendingPasswordLogin()
-                        errorMessage = if (isLoginPage) {
-                            "Cookie 已过期或无效，请重新获取"
-                        } else {
-                            "无法解析页面，请检查 Cookie 格式"
+                        return@runOnUiThread
+                    }
+                    when (result) {
+                        is LegacyProfileResult.Verified -> finishAcademicLogin(currentSchool, cookieStr, result.name, result.id)
+                        is LegacyProfileResult.Rejected -> {
+                            isLoading = false
+                            errorMessage = result.message
+                            discardPendingPasswordLogin()
+                        }
+                        is LegacyProfileResult.NeedsMenu -> {
+                            // Keep the original validation account tag and cookie scope on the same school origin.
+                            val request = call.request().newBuilder().url(menuUrl).get().build()
+                            val menuCall = api.client.newBuilder().followRedirects(false).followSslRedirects(false).build().newCall(request)
+                            validationCall = menuCall
+                            menuCall.enqueue(profileCallback(result.name))
                         }
                     }
                 }
             }
-        })
+        }
+        validationCall = api.validateCookie(currentSchool, validationKey, profileCallback())
     }
 
     private fun finishAcademicLogin(currentSchool: SchoolConfig, cookieStr: String, parsedName: String, parsedId: String) {

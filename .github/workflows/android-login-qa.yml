@@ -31,6 +31,7 @@ jobs:
       - name: Install the Android toolchain
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --licenses < <(yes) > /dev/null
           "$sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
       - uses: gradle/actions/setup-gradle@v4
       - name: Run JVM tests and build the debug APK
@@ -45,7 +46,9 @@ jobs:
           "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/debug-badging.txt"
           grep -F "package: name='com.buct.one.loginqa'" "$RUNNER_TEMP/debug-badging.txt"
           grep -F 'application-debuggable' "$RUNNER_TEMP/debug-badging.txt"
-          grep -F 'native-code:' "$RUNNER_TEMP/debug-badging.txt" || true
+          if grep -q '^native-code:' "$RUNNER_TEMP/debug-badging.txt"; then
+            grep -E "^native-code:.*'(x86_64|arm64-v8a)'" "$RUNNER_TEMP/debug-badging.txt"
+          fi
           sha256sum "$apk"
       - uses: actions/upload-artifact@v4
         with:
