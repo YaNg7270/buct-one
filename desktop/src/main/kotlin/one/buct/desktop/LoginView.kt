@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Checkbox
@@ -119,11 +118,6 @@ internal fun LoginView(
         }
     }
 
-    val orbState = when {
-        busy -> OrbState.THINKING
-        step != null -> OrbState.SEARCHING
-        else -> OrbState.IDLE
-    }
     val stageText = when (step) {
         null -> "账号登录"
         is LoginStep.PasswordCaptcha, is LoginStep.SmsCaptcha -> "图形核验"
@@ -136,15 +130,9 @@ internal fun LoginView(
         step != null -> "图形核验"
         else -> "待命就绪"
     }
-    val stageIndex = when {
-        busy -> 2
-        step is LoginStep.PasswordCaptcha || step is LoginStep.SmsCaptcha -> 3
-        step is LoginStep.SmsCode -> 4
-        else -> 0
-    }
 
     @Composable
-    fun identityShowcase(modifier: Modifier) {
+    fun identityShowcase(modifier: Modifier, compact: Boolean = false) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -155,90 +143,39 @@ internal fun LoginView(
                 Tag(stageLabel, active = busy || step != null)
             }
 
-            // Theme-adaptive kinetic orb stage (obsidian in dark, crisp paper with deep-ink particles in light)
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(shape)
-                    .background(p.heroSurface)
-                    .border(1.dp, p.heroBorder, shape)
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SpecimenBeacon(diameter = 10.dp)
-                        Label("连接状态", size = 12, color = p.heroMuted, weight = FontWeight.Medium)
-                    }
-                    Label(stageLabel, size = 12, color = p.heroInk, weight = FontWeight.SemiBold)
-                }
-
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(p.heroOrbWell)
-                        .border(1.dp, p.heroBorder.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                        .padding(vertical = 12.dp, horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val items = listOf(
-                        Triple(OrbMode.MOON, "待命", step == null && !busy),
-                        Triple(OrbMode.RIPPLE, "连接", busy),
-                        Triple(OrbMode.DRAPE, "核验", step != null && !busy),
-                    )
-                    items.forEach { (mode, caption, active) ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            KineticOrb(
-                                mode = mode,
-                                state = if (active) orbState else OrbState.IDLE,
-                                color = if (active) p.heroInk else p.heroMuted,
-                                accentColor = p.signal,
-                                modifier = Modifier.size(84.dp),
-                            )
-                            Label(
-                                value = caption,
-                                size = 11,
-                                color = if (active) p.heroInk else p.heroMuted,
-                                weight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                lines = 1,
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    for (i in 0 until 7) {
-                        val active = i == stageIndex
-                        Box(
-                            Modifier
-                                .padding(horizontal = 3.dp)
-                                .size(if (active) 5.5.dp else 3.5.dp)
-                                .clip(CircleShape)
-                                .background(if (active) p.signal else p.heroMuted.copy(alpha = 0.35f))
-                        )
-                    }
-                }
+            // Changping Campus Library real architectural line drawing (art/library-paper.jpg, dark-ink mapped at night)
+            EditorialCoverSurface(
+                placement = CampusArtPlacement.LOGIN_LIBRARY,
+                compact = compact,
+                minHeight = 258.dp,
+                photoHeightCompact = 152.dp,
+                textFraction = 0.56f,
+            ) { cover ->
+                Label("Windows 桌面工作台", size = 12, color = cover.accent, weight = FontWeight.SemiBold, lines = 1)
+                EditorialTitle(
+                    value = "校园日程与教务",
+                    size = if (compact) 22 else 26,
+                    color = cover.title,
+                    weight = FontWeight.SemiBold,
+                    lines = 2,
+                )
+                Label(
+                    "在电脑上查看课表、成绩、邮件与本机待办，按 Windows 账号隔离保存缓存。",
+                    size = 13,
+                    color = cover.body,
+                    lines = 4,
+                )
+                Label(
+                    "周课表与 ICS 导出 · 成绩明细 · 校园邮件 · 本机待办",
+                    size = 11,
+                    color = cover.muted,
+                    lines = 2,
+                )
             }
 
-            // Specimen credential overview card
-            SpecimenCard(Modifier.fillMaxWidth()) {
-                Label("校园工作台", 22, weight = FontWeight.Bold, lines = 1)
-                Label("在电脑上查看课表、成绩、邮件与本机待办，按 Windows 账号隔离保存缓存。", 13, p.secondary, lines = 3)
-                SpecimenHatchBar(height = 6.dp)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            CardBox(Modifier.fillMaxWidth()) {
+                Label("其他访问方式", 12, p.secondary, FontWeight.SemiBold, lines = 1)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Action(
                             label = "体验演示工作台",
@@ -263,7 +200,6 @@ internal fun LoginView(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                SpecimenMorseStrip(seed = "LOGIN-ENTRY", barHeight = 4.dp)
             }
         }
     }
@@ -486,20 +422,20 @@ internal fun LoginView(
         ) {
             if (wide) {
                 Row(
-                    Modifier.widthIn(max = 1040.dp).fillMaxWidth(),
+                    Modifier.widthIn(max = 1080.dp).fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(26.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    identityShowcase(Modifier.weight(1f))
-                    authPassCard(Modifier.weight(1f).widthIn(max = 460.dp))
+                    identityShowcase(Modifier.weight(1.12f), compact = false)
+                    authPassCard(Modifier.weight(0.88f).widthIn(max = 450.dp))
                 }
             } else {
                 Column(
                     Modifier.widthIn(max = 520.dp).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
+                    identityShowcase(Modifier.fillMaxWidth(), compact = true)
                     authPassCard(Modifier.fillMaxWidth())
-                    identityShowcase(Modifier.fillMaxWidth())
                 }
             }
         }

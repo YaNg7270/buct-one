@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
@@ -44,6 +43,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,52 +61,103 @@ internal data class Palette(
 )
 
 internal fun palette(dark: Boolean): Palette = if (dark) {
-    // Deep obsidian stage inspired by Orbs Components & Dither Waves
+    // Humanistic warm charcoal night with ivory paper typography and restrained terracotta accent
     Palette(
-        canvas = Color(0xFF0A0B0E),
-        surface = Color(0xFF14161C),
-        soft = Color(0xFF1D212A),
-        border = Color(0xFF2D3342),
-        text = Color(0xFFF3F5F8),
-        secondary = Color(0xFF9AA4B5),
-        accent = Color(0xFFEDF1F7),
-        tint = Color(0xFF232938),
-        good = Color(0xFF34D382),
+        canvas = Color(0xFF171614),
+        surface = Color(0xFF1F1D1A),
+        soft = Color(0xFF292622),
+        border = Color(0xFF38342E),
+        text = Color(0xFFF2ECE2),
+        secondary = Color(0xFFA8A095),
+        accent = Color(0xFFEEE7DA),
+        tint = Color(0xFF2D2823),
+        good = Color(0xFF63A67F),
     )
 } else {
-    // Crisp architectural specimen paper inspired by Micrographics and Artifacts
+    // Humanistic warm ivory newspaper paper with charcoal ink and restrained terracotta/ochre accent
     Palette(
-        canvas = Color(0xFFF3F5F8),
-        surface = Color(0xFFFFFFFF),
-        soft = Color(0xFFEAEEF4),
-        border = Color(0xFFC8D0DC),
-        text = Color(0xFF111318),
-        secondary = Color(0xFF454E5E),
-        accent = Color(0xFF161922),
-        tint = Color(0xFFE3E8F2),
-        good = Color(0xFF137E4B),
+        canvas = Color(0xFFF6F2E9),
+        surface = Color(0xFFFBF9F4),
+        soft = Color(0xFFEFEAE0),
+        border = Color(0xFFDDD6C8),
+        text = Color(0xFF262421),
+        secondary = Color(0xFF655F56),
+        accent = Color(0xFF262421),
+        tint = Color(0xFFECE5D8),
+        good = Color(0xFF2F6E4E),
     )
 }
 
 internal val Palette.isDark: Boolean get() = canvas.red < 0.25f
-internal val Palette.signal: Color get() = if (isDark) Color(0xFFFF4F8B) else Color(0xFFDF296B)
-internal val Palette.inkOnAccent: Color get() = if (isDark) Color(0xFF0D1016) else Color(0xFFFFFFFF)
-internal val Palette.ditherA: Color get() = if (isDark) Color(0xFF9B7BFF) else Color(0xFF6B5CE7)
-internal val Palette.ditherB: Color get() = if (isDark) Color(0xFFFFA94D) else Color(0xFFD97706)
-internal val Palette.ditherC: Color get() = if (isDark) Color(0xFF4ED8DF) else Color(0xFF0E9AA7)
-internal val Palette.specimenSurface: Color get() = if (isDark) Color(0xFF111318) else Color(0xFFEEF1F6)
-internal val Palette.heroSurface: Color get() = if (isDark) Color(0xFF12151D) else Color(0xFFFFFFFF)
-internal val Palette.heroInk: Color get() = if (isDark) Color(0xFFF3F6FA) else Color(0xFF111318)
-internal val Palette.heroMuted: Color get() = if (isDark) Color(0xFF9EA8BA) else Color(0xFF465062)
-internal val Palette.heroBorder: Color get() = if (isDark) Color(0xFF2F3748) else Color(0xFFC3CCD9)
-internal val Palette.heroChipBg: Color get() = if (isDark) Color(0xFF1B202B) else Color(0xFFECEFF5)
-internal val Palette.heroOrbWell: Color get() = if (isDark) Color(0xFF0B0D12) else Color(0xFFEEF1F7)
+internal val Palette.signal: Color get() = if (isDark) Color(0xFFD97C54) else Color(0xFFB85C38)
+internal val Palette.nowLine: Color get() = if (isDark) Color(0xFFE06E52) else Color(0xFFC24A2E)
+internal val Palette.inkOnAccent: Color get() = if (isDark) Color(0xFF181614) else Color(0xFFFAF7F1)
+internal val Palette.ditherA: Color get() = if (isDark) Color(0xFFD97C54) else Color(0xFFB85C38)
+internal val Palette.ditherB: Color get() = if (isDark) Color(0xFFD49E54) else Color(0xFFA67228)
+internal val Palette.ditherC: Color get() = if (isDark) Color(0xFF83A4B8) else Color(0xFF47697D)
+internal val Palette.specimenSurface: Color get() = if (isDark) Color(0xFF23211D) else Color(0xFFF3EFE6)
+internal val Palette.heroSurface: Color get() = if (isDark) Color(0xFF1B1A18) else Color(0xFFFAF5EB)
+internal val Palette.heroInk: Color get() = if (isDark) Color(0xFFF4EFE6) else Color(0xFF24211D)
+internal val Palette.heroMuted: Color get() = if (isDark) Color(0xFFA8A095) else Color(0xFF645E55)
+internal val Palette.heroBorder: Color get() = if (isDark) Color(0xFF38342E) else Color(0xFFDAD2C3)
+internal val Palette.heroChipBg: Color get() = if (isDark) Color(0xFF262420) else Color(0xFFF5F0E6)
+internal val Palette.heroOrbWell: Color get() = if (isDark) Color(0xFF181715) else Color(0xFFF3EEE4)
 
 internal val Theme = staticCompositionLocalOf { palette(false) }
 internal val QuietMotion = staticCompositionLocalOf { false }
 internal val UiFont = staticCompositionLocalOf<FontFamily?> { null }
-internal val shape = RoundedCornerShape(16.dp)
+internal val EditorialSerif: FontFamily = FontFamily.Serif
+internal val shape = RoundedCornerShape(14.dp)
 internal val pillShape = RoundedCornerShape(10.dp)
+
+@Composable
+internal fun EditorialTitle(
+    value: String,
+    size: Int = 20,
+    color: Color = Theme.current.text,
+    weight: FontWeight = FontWeight.SemiBold,
+    modifier: Modifier = Modifier,
+    lines: Int = 2,
+) {
+    Text(
+        text = value,
+        modifier = modifier,
+        color = color,
+        fontSize = size.sp,
+        fontFamily = EditorialSerif,
+        fontWeight = weight,
+        lineHeight = (size * 1.34).sp,
+        letterSpacing = (-0.2).sp,
+        maxLines = lines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+internal fun TabularFigure(
+    value: String,
+    size: Int = 26,
+    color: Color = Theme.current.text,
+    weight: FontWeight = FontWeight.SemiBold,
+    modifier: Modifier = Modifier,
+    align: TextAlign = TextAlign.Start,
+) {
+    Text(
+        text = value,
+        modifier = modifier,
+        textAlign = align,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = TextStyle(
+            color = color,
+            fontSize = size.sp,
+            lineHeight = (size * 1.18).sp,
+            fontWeight = weight,
+            fontFamily = UiFont.current,
+            fontFeatureSettings = "tnum",
+        ),
+    )
+}
 
 @Composable
 internal fun Label(
@@ -195,9 +246,9 @@ internal fun Action(
     val p = Theme.current
     var focus by remember { mutableStateOf(false) }
     val targetBg = when {
-        !enabled -> p.soft.copy(alpha = 0.72f)
+        !enabled -> p.soft.copy(alpha = 0.65f)
         primary -> p.accent
-        else -> p.soft
+        else -> p.surface
     }
     val targetFg = when {
         !enabled -> p.secondary.copy(alpha = 0.72f)
@@ -264,16 +315,13 @@ internal fun Tag(value: String, active: Boolean = false) {
     Row(
         Modifier
             .clip(RoundedCornerShape(20.dp))
-            .background(if (active) p.tint else p.soft)
-            .border(1.dp, if (active) p.border else Color.Transparent, RoundedCornerShape(20.dp))
-            .padding(horizontal = 9.dp, vertical = 4.dp),
+            .background(if (active) p.signal.copy(alpha = if (p.isDark) 0.18f else 0.11f) else p.soft)
+            .border(1.dp, if (active) p.signal.copy(alpha = 0.42f) else p.border.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
+            .padding(horizontal = 9.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        if (active) {
-            Box(Modifier.size(5.dp).clip(CircleShape).background(p.signal))
-        }
-        Label(value, 11, if (active) p.text else p.secondary, FontWeight.Medium, lines = 1)
+        Label(value, 11, if (active) p.signal else p.secondary, FontWeight.Medium, lines = 1)
     }
 }
 
@@ -295,18 +343,19 @@ internal fun NavItem(name: String, symbol: String, selected: Boolean, action: ()
     Row(
         Modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .heightIn(min = 40.dp)
             .clip(pillShape)
             .background(bg)
             .border(if (focus) 2.dp else if (selected) 1.dp else 0.dp, borderColor, pillShape)
             .onFocusChanged { focus = it.isFocused }
             .clickable(role = Role.Tab, onClick = action)
+            .padding(vertical = 8.dp)
             .padding(end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Spacer(
             Modifier
-                .width(3.dp)
+                .width(2.5.dp)
                 .height(18.dp)
                 .background(if (selected) p.signal else Color.Transparent, RoundedCornerShape(3.dp))
         )
@@ -317,13 +366,10 @@ internal fun NavItem(name: String, symbol: String, selected: Boolean, action: ()
             value = name,
             size = 13,
             color = if (selected) p.text else p.secondary,
-            weight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            weight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             modifier = Modifier.weight(1f),
             lines = 1,
         )
-        if (selected) {
-            Box(Modifier.size(5.dp).clip(CircleShape).background(p.signal))
-        }
     }
 }
 
@@ -400,26 +446,49 @@ internal fun Mark(kind: String, color: Color, modifier: Modifier = Modifier) {
 @Composable
 internal fun Section(title: String, end: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(6.dp).clip(CircleShape).background(Theme.current.signal))
-        Label(title, 15, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f), lines = 1)
+        EditorialTitle(title, size = 16, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f), lines = 1)
         end()
+    }
+}
+
+@Composable
+internal fun CleanCheckIndicator(
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val p = Theme.current
+    val boxShape = RoundedCornerShape(6.dp)
+    Box(
+        modifier
+            .size(18.dp)
+            .clip(boxShape)
+            .background(if (checked) p.good else Color.Transparent)
+            .border(1.5.dp, if (checked) p.good else p.border, boxShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (checked) {
+            Canvas(Modifier.size(11.dp)) {
+                val stroke = 1.9.dp.toPx()
+                val ink = if (p.isDark) Color(0xFF0A1210) else Color.White
+                drawLine(ink, Offset(size.width * 0.16f, size.height * 0.54f), Offset(size.width * 0.42f, size.height * 0.78f), stroke)
+                drawLine(ink, Offset(size.width * 0.40f, size.height * 0.78f), Offset(size.width * 0.86f, size.height * 0.24f), stroke)
+            }
+        }
     }
 }
 
 @Composable
 internal fun Empty(text: String) {
     val p = Theme.current
-    Column(
+    Box(
         Modifier
             .fillMaxWidth()
             .clip(pillShape)
             .background(p.soft.copy(alpha = 0.55f))
             .border(1.dp, p.border.copy(alpha = 0.65f), pillShape)
-            .padding(horizontal = 18.dp, vertical = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 18.dp, vertical = 22.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        SpecimenMorseStrip(seed = "EMPTY-PANEL", modifier = Modifier.width(88.dp), barHeight = 4.dp)
         Label(text, 13, p.secondary, lines = 5)
     }
 }

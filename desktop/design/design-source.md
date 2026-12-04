@@ -7,7 +7,23 @@ Windows 客户端直接使用 Kotlin Compose Desktop 绘制界面。在解压好
 .\BuctOne.exe --demo --theme=dark
 ```
 
-## 原作与实现
+## 校园建筑线稿
+
+三处建筑均位于北京化工大学昌平校区。桌面资源保存的是依据校方实景绘制的插画。摄影作品和图书馆实景图均可从下面的校方页面查看。
+
+| 建筑 | 线稿保留的特征 | 实景依据 |
+| --- | --- | --- |
+| 第一教学楼 | 正面两列高柱、顶部格栅、前后两道连桥，以及通向中庭的台阶 | 刘世豪摄《教学楼一景》，[北化新闻网摄影展](https://news.buct.edu.cn/2018/0909/c2113a99772/page.htm) |
+| 昌平校区图书馆 | 近端挑出的书页形转角、内凹玻璃幕墙和错层横向饰带 | [北京化工大学图书馆《本馆介绍》](https://library.buct.edu.cn/bgjs/list.htm) |
+| 第二教学楼钟塔 | 屋顶上的方形框架、相邻钟面、尖顶和远山 | 潘牧徉摄《钟塔与远山》，[视觉北化](https://www.buct.edu.cn/xycf_11380/list.htm) · [学校建设办公室关于钟塔的记载](https://xxjsb.buct.edu.cn/2026/0317/c13469a217602/page.htm) |
+
+插画以 ImageGen 根据参考照片绘制。第一教学楼和图书馆采用横幅构图，墨线勾建筑、少量排线画阴影，左侧留给界面标题。钟塔画到女儿墙为止，远山只保留轮廓。第一教学楼另绘暖炭纸上的浅墨版本。
+
+## 产品界面参照
+
+暖色纸面、阅读节奏与衬线标题取意于 [Anthropic](https://www.anthropic.com/) 和 [Claude](https://claude.com/)。今日课程的主次关系参考 [Spotify 桌面版](https://newsroom.spotify.com/2023-06-20/spotify-desktop-experience-redesign-your-library-now-playing-views-customize/)，周课表和邮件阅读分别参考 [Google Calendar](https://workspace.google.com/products/calendar/) 与 [Gmail 阅读窗格](https://support.google.com/mail/answer/9259769)。
+
+## 前一版的动效研究
 
 | Inspora 作品 | 实际观察 | 桌面中的应用 |
 | --- | --- | --- |

@@ -14,8 +14,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Divider
 import androidx.compose.runtime.Composable
@@ -193,23 +196,11 @@ internal fun Workspace(
         }
     }
 
-    val syncOrbMode = when {
-        syncing -> OrbMode.RIPPLE
-        state == "已同步" || state == "演示数据" -> OrbMode.MOON
-        else -> OrbMode.DRAPE
-    }
-    val syncOrbState = when {
-        syncing -> OrbState.THINKING
-        state == "已同步" || state == "演示数据" -> OrbState.DONE
-        state == "部分已同步" -> OrbState.SEARCHING
-        else -> OrbState.IDLE
-    }
-    val syncStep = when {
-        syncing -> 3
-        state == "已同步" -> 5
-        state == "部分已同步" -> 4
-        state == "本机缓存" || state == "演示数据" -> 2
-        else -> 0
+    val statusDotColor = when {
+        syncing -> p.signal
+        state == "已同步" || state == "演示数据" -> p.good
+        state == "部分已同步" -> p.signal
+        else -> p.secondary
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(p.canvas)) {
@@ -217,23 +208,26 @@ internal fun Workspace(
         val wide = maxW >= 1110.dp
         val compact = maxW < 1060.dp
         val navWidth = when {
-            maxW >= 1260.dp -> 218.dp
-            maxW < 960.dp -> 158.dp
-            else -> 188.dp
+            maxW >= 1260.dp -> 220.dp
+            maxW < 960.dp -> 168.dp
+            else -> 194.dp
         }
 
         Row(Modifier.fillMaxSize()) {
-            // Architectural left navigation rail
+            // Clean native desktop navigation rail
             Column(
                 Modifier
                     .width(navWidth)
                     .fillMaxHeight()
                     .background(p.surface)
-                    .padding(horizontal = 12.dp, vertical = 18.dp),
+                    .padding(horizontal = 12.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Box(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) { Brand() }
-                SpecimenHatchBar(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), height = 5.dp)
+                Divider(
+                    color = p.border.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                )
 
                 View.entries.filter { it != View.SETTINGS }.forEach { item ->
                     NavItem(item.title, item.icon, view == item) {
@@ -250,7 +244,7 @@ internal fun Workspace(
                 }
                 Spacer(Modifier.height(6.dp))
 
-                // Bottom account card (no identity-derived decorative seeds)
+                // Quiet bottom account summary card
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -258,17 +252,18 @@ internal fun Workspace(
                         .background(p.specimenSurface)
                         .border(1.dp, p.border, RoundedCornerShape(12.dp))
                         .padding(horizontal = 11.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SpecimenBeacon(
-                            color = if (demo) p.ditherB else p.good,
-                            diameter = 10.dp,
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Box(
+                            Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (demo) p.signal else p.good)
                         )
                         Label(if (demo) "演示工作区" else user, 12, p.text, FontWeight.SemiBold, modifier = Modifier.weight(1f), lines = 1)
                     }
                     Label(if (demo) "演示数据" else "当前登录账号", size = 10, color = p.secondary, lines = 1)
-                    SpecimenMorseStrip(seed = if (demo) "NAV-DEMO" else "NAV-ACCOUNT", barHeight = 3.dp)
                 }
             }
 
@@ -276,25 +271,43 @@ internal fun Workspace(
 
             // Main content shell
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                // Top Telemetry Header Bar
+                // Clean humanistic editorial top header bar
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
+                        .heightIn(min = 54.dp)
                         .background(p.surface)
-                        .padding(horizontal = 18.dp),
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Label(view.title, 16, p.text, FontWeight.Bold, modifier = Modifier.weight(1f), lines = 1)
-
-                    OrbStatusSlot(
-                        mode = syncOrbMode,
-                        state = syncOrbState,
-                        label = if (syncing) "正在同步" else state,
-                        stepIndex = syncStep,
-                        compact = compact,
+                    EditorialTitle(
+                        value = view.title,
+                        size = 18,
+                        color = p.text,
+                        weight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                        lines = 1,
                     )
+
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(p.surface)
+                            .border(1.dp, p.border, RoundedCornerShape(18.dp))
+                            .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(statusDotColor))
+                        Label(
+                            value = if (syncing) "正在同步" else state,
+                            size = if (compact) 11 else 12,
+                            color = p.secondary,
+                            weight = FontWeight.Medium,
+                            lines = 1,
+                        )
+                    }
 
                     if (view in listOf(View.HOME, View.SCHEDULE, View.GRADES, View.SERVICES)) {
                         Action(term.label, { termForm = true })
