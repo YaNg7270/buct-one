@@ -34,10 +34,25 @@ jobs:
           "$sdkmanager" --licenses < <(yes) > /dev/null
           "$sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Run JVM tests and build the debug APK
+        id: gradle
+      - name: Run the two login regression suites
         run: |
           chmod +x gradlew
-          ./gradlew -PpersonalLoginQa=true :app:testDebugUnitTest :app:assembleDebug --stacktrace
+          ./gradlew -PpersonalLoginQa=true :app:testDebugUnitTest \
+            --tests com.buct.course.login.BuctCasFormTest \
+            --tests com.buct.course.academic.LegacyProfileValidationTest --stacktrace
+          results="app/build/test-results/testDebugUnitTest"
+          test -s "$results/TEST-com.buct.course.login.BuctCasFormTest.xml"
+          test -s "$results/TEST-com.buct.course.academic.LegacyProfileValidationTest.xml"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Android-login-focused-tests
+          path: |
+            app/build/test-results/testDebugUnitTest/TEST-com.buct.course.login.BuctCasFormTest.xml
+            app/build/test-results/testDebugUnitTest/TEST-com.buct.course.academic.LegacyProfileValidationTest.xml
+          if-no-files-found: error
+      - name: Build the debug APK
+        run: ./gradlew -PpersonalLoginQa=true :app:assembleDebug --stacktrace
       - name: Verify debug package
         run: |
           apk="app/build/outputs/apk/debug/app-universal-debug.apk"
@@ -55,8 +70,12 @@ jobs:
           name: Android-login-debug
           path: app/build/outputs/apk/debug/app-universal-debug.apk
           if-no-files-found: error
+      - name: Run the full JVM test suite
+        id: full_tests
+        if: ${{ !cancelled() && steps.gradle.outcome == 'success' }}
+        run: ./gradlew -PpersonalLoginQa=true :app:testDebugUnitTest --rerun --stacktrace
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ !cancelled() && (steps.full_tests.outcome == 'success' || steps.full_tests.outcome == 'failure') }}
         with:
           name: Android-login-unit-tests
           path: |
