@@ -212,8 +212,9 @@ internal fun EditorialCoverSurface(
     }
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
+        val coverWidth = maxWidth
         val isLoginLibrary = placement == CampusArtPlacement.LOGIN_LIBRARY
-        val stacked = isLoginLibrary || compact || maxWidth < 600.dp
+        val stacked = isLoginLibrary || compact || coverWidth < 600.dp
 
         if (!stacked) {
             Box(
@@ -273,7 +274,7 @@ internal fun EditorialCoverSurface(
                     if (isLoginLibrary) {
                         val maxArtH = photoHeightCompact.coerceAtLeast(140.dp)
                         val minArtH = minOf(176.dp, maxArtH)
-                        val artHeight = if (compact) maxArtH else (maxWidth * 0.41f).coerceIn(minArtH, maxArtH)
+                        val artHeight = if (compact) maxArtH else (coverWidth * 0.41f).coerceIn(minArtH, maxArtH)
                         LoginLibraryArtwork(
                             artwork = artwork,
                             paperBase = paperBase,
