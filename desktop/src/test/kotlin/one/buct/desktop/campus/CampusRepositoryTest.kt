@@ -318,6 +318,21 @@ class CampusRepositoryTest {
         assertEquals(2, starts)
     }
 
+    @Test fun informationPagesValidateCachedRowsAgainBeforeBrowserHandoff() {
+        fun page(module: CampusModule, link: String) = schoolInformationPage(module, CampusRow("合成入口", officialUrl = link))
+        val article = "https://news.buct.edu.cn/info/1001/1043.htm"
+        assertEquals(article, page(CampusModule.NEWS, "$article#section")?.toString())
+        for (link in listOf("https://reader:fixture@news.buct.edu.cn/info/1.htm", "$article?ticket=sample",
+            "https://news.buct.edu.cn/x%3Bsession=sample/1.htm", "https://news.buct.edu.cn:8443/info/1.htm",
+            "https://buct.edu.cn.example.invalid/news.htm", "http://news.buct.edu.cn/info/1.htm", WEBVPN_LOGIN_URL)) {
+            assertNull(page(CampusModule.NEWS, link))
+        }
+        assertEquals(WEBVPN_LOGIN_URL, page(CampusModule.WEBVPN, WEBVPN_LOGIN_URL)?.toString())
+        assertNull(page(CampusModule.WEBVPN, "$WEBVPN_LOGIN_URL?service=sample"))
+        assertNull(page(CampusModule.WEBVPN, article))
+        assertNull(page(CampusModule.MAIL, article))
+    }
+
     @Test fun practiceUsesSessionSpecificKeyAndOnlyQueriesOwnStudyRecords() {
         val pair = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
         val key = java.util.Base64.getEncoder().encodeToString(pair.public.encoded)

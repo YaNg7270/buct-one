@@ -6,6 +6,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.json.JSONObject
 import org.jsoup.Jsoup
+import java.net.URI
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
@@ -14,6 +15,19 @@ import java.util.HexFormat
 
 const val WEBVPN_LOGIN_URL = "https://w.buct.edu.cn/login"
 internal fun webVpnBrowserEntry() = CampusRow("在浏览器打开学校 WebVPN", "使用统一身份认证登录，资源权限由学校分配。浏览器使用自己的登录状态。", officialUrl = WEBVPN_LOGIN_URL)
+
+fun schoolInformationPage(module: CampusModule, row: CampusRow): URI? = when (module) {
+    CampusModule.NEWS -> schoolArticleUri(row.officialUrl)
+    CampusModule.WEBVPN -> if (row.officialUrl == WEBVPN_LOGIN_URL) URI.create(WEBVPN_LOGIN_URL) else null
+    else -> null
+}
+
+private fun schoolArticleUri(raw: String): URI? = raw.toHttpUrlOrNull()?.takeIf {
+    it.isHttps && it.port == 443 && it.username.isEmpty() && it.password.isEmpty() && it.encodedQuery == null &&
+        (it.host == "buct.edu.cn" || it.host.endsWith(".buct.edu.cn")) &&
+        it.pathSegments.none { segment -> ';' in segment } &&
+        it.encodedPath.substringAfterLast('.').lowercase() in setOf("htm", "html", "psp")
+}?.newBuilder()?.fragment(null)?.build()?.toUri()
 
 private val newsHosts = setOf("i.buct.edu.cn", "mnews.buct.edu.cn", "portal.buct.edu.cn", CAS_HOST)
 private val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.of("Asia/Shanghai"))
@@ -53,11 +67,7 @@ private fun newsColumn(http: CampusTransport, column: PortalNewsColumn): List<Ca
         val body = plainText(article.content)
         val summary = plainText(article.summary)
         val text = body.ifBlank { if (summary.isEmpty()) "学校资讯列表未附正文或摘要。" else "校方提供的摘要\n\n$summary" }
-        val public = article.publicUrl.toHttpUrlOrNull()?.takeIf {
-            it.isHttps && it.port == 443 && it.username.isEmpty() && it.password.isEmpty() && it.querySize == 0 &&
-                (it.host == "buct.edu.cn" || it.host.endsWith(".buct.edu.cn")) &&
-                it.encodedPath.substringAfterLast('.').lowercase() in setOf("htm", "html", "psp")
-        }?.newBuilder()?.fragment(null)?.build()?.toString().orEmpty()
+        val public = schoolArticleUri(article.publicUrl)?.toString().orEmpty()
         CampusRow(article.title, listOfNotNull(column.label, article.sourceOrg.takeIf(String::isNotBlank), date).joinToString(" · "),
             id = id, officialUrl = public, articleText = text)
     }

@@ -118,9 +118,10 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
         val items = TheolParser.parseHomeworkPage(doc, target, id, "", System.currentTimeMillis())
         if (items.isEmpty()) requireKnownEmpty(page.text, TASK_EMPTY + "暂无数据")
         // The Android parser can synthesize a detail URL or upgrade HTTP. Only use links present on the HTTPS page.
+        val listUri = java.net.URI.create(target)
         val listed = doc.select("table.valuelist a[href]:not([disabled])").asSequence()
             .filterNot { it.attr("aria-disabled").equals("true", true) || it.className().contains("disabled", true) }
-            .mapNotNull { runCatching { page.url.toUri().resolve(it.attr("href")).toASCIIString() }.getOrNull() }
+            .mapNotNull { runCatching { listUri.resolve(it.attr("href")).toASCIIString() }.getOrNull() }
             .toHashSet()
         return items.map { item ->
             val info = listOf(item.status, item.deadline).filter(String::isNotBlank).joinToString(" · ")
