@@ -122,6 +122,10 @@ android {
         debug {
             minifyEnabled false
             debuggable true
+            if (providers.gradleProperty('personalLoginQa').orNull == 'true') {
+                applicationIdSuffix '.loginqa'
+                versionNameSuffix '-login-qa'
+            }
         }
         uiPreview {
             initWith debug

@@ -1,0 +1,62 @@
+name: Android login QA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/windows-desktop]
+    paths:
+      - '.github/workflows/android-login-qa.yml'
+      - 'app/**'
+      - 'gradle/**'
+      - 'gradle.properties'
+      - 'build.gradle'
+      - 'settings.gradle'
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    if: github.repository == 'YaNg7270/buct-one'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install the Android toolchain
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run JVM tests and build the debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew -PpersonalLoginQa=true :app:testDebugUnitTest :app:assembleDebug --stacktrace
+      - name: Verify debug package
+        run: |
+          apk="app/build/outputs/apk/debug/app-universal-debug.apk"
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/debug-badging.txt"
+          grep -F "package: name='com.buct.one.loginqa'" "$RUNNER_TEMP/debug-badging.txt"
+          grep -F 'application-debuggable' "$RUNNER_TEMP/debug-badging.txt"
+          grep -F 'native-code:' "$RUNNER_TEMP/debug-badging.txt" || true
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Android-login-debug
+          path: app/build/outputs/apk/debug/app-universal-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Android-login-unit-tests
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn

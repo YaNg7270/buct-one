@@ -1,6 +1,5 @@
 package com.buct.course.login
 
-import android.os.Environment
 import com.buct.course.model.SchoolConfig
 import okhttp3.Call
 import okhttp3.Callback
@@ -13,14 +12,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import android.util.Base64
-import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.regex.Pattern
 import org.json.JSONObject
 
 internal object BuctSsoEndpoints {
@@ -57,16 +54,6 @@ class BuctSsoLoginManager internal constructor() : PasswordLoginGateway, Seconda
         fun onInvalidCredentials()
         fun onCaptchaRequired(pngBytes: ByteArray, message: String)
         fun onError(message: String)
-    }
-
-    /** 通行密钥注册链路调试：把登录 302 链的关键节点追加写入 /sdcard/Download/login_chain.txt */
-    private fun writeLoginChainLog(tag: String, url: String, info: String) {
-        try {
-            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val f = File(dir, "login_chain.txt")
-            f.appendText("$tag | $url | $info\n")
-        } catch (_: Exception) {
-        }
     }
 
     /** 通行密钥注册专用：密码登录 sidportal，成功后停在 sidportal（不跟教务） */
@@ -400,7 +387,7 @@ class BuctSsoLoginManager internal constructor() : PasswordLoginGateway, Seconda
             .add("type", "smsLogin")
             .add("_eventId", "submit")
             .add("geolocation", "")
-            .add("execution", attempt.execution.orEmpty())
+            .add("execution", attempt.form?.execution.orEmpty())
             .add("captcha_code", "")
             // 学校认证页的「记住该设备」：勾选后服务端会信任本机，下次免短信
             .add("trustDevice", if (rememberDevice) "true" else "false")
@@ -419,17 +406,7 @@ class BuctSsoLoginManager internal constructor() : PasswordLoginGateway, Seconda
                 } else if (!it.isSuccessful) {
                     fail(attempt, "二次验证登录失败 (${it.code})")
                 } else {
-                    val html = it.body?.string().orEmpty()
-                    if (isSecondarySmsPage(html)) {
-                        // 短信码被拒时服务端仍回 2FA 页：刷新 execution 并把错误交回弹窗，
-                        // 不要重新走一遍 onSecondaryVerificationRequired（会清倒计时、重置进度）。
-                        attempt.execution = extractHtmlField(html, "login-page-flowkey")
-                            ?: extractInputValue(html, "execution")
-                            ?: attempt.execution
-                        attempt.callback.onSecondarySmsInvalid("短信验证码错误或已过期，请重新获取")
-                    } else {
-                        handleLoginPageFailure(attempt, html)
-                    }
+                    handleLoginPageFailure(attempt, it.body?.string().orEmpty(), retryingSms = true)
                 }
             }
         }
@@ -516,17 +493,11 @@ class BuctSsoLoginManager internal constructor() : PasswordLoginGateway, Seconda
             .build()
         casGetWithFallback(attempt, url, redirectCount = 0) { response ->
             val html = response.body?.string().orEmpty()
-            val execution = extractHtmlField(html, "login-page-flowkey")
-            val aesKey = extractHtmlField(html, "login-croypto")
-            android.util.Log.i(
-                TAG,
-                "portal session: len=${html.length} exec=${execution?.length} key=${aesKey?.length ?: -1} url=${response.request.url}"
-            )
-            if (execution == null || aesKey == null) {
+            val form = BuctCasForm.parse(html)
+            if (form.execution == null || form.aesKey == null) {
                 fail(attempt, "无法获取统一认证登录参数")
             } else {
-                attempt.execution = execution
-                attempt.aesKey = aesKey
+                attempt.form = form
                 attempt.submissionInFlight.set(true)
                 submitLogin(attempt, "")
             }
@@ -536,11 +507,12 @@ class BuctSsoLoginManager internal constructor() : PasswordLoginGateway, Seconda
     // ---- 阶段二: 提交登录（表单） ----
 
     private fun submitLogin(attempt: LoginAttempt, captchaCode: String) {
-        val aesKey = attempt.aesKey ?: run {
+        val form = attempt.form
+        val aesKey = form?.aesKey ?: run {
             fail(attempt, "统一认证密钥缺失，请重新登录")
             return
         }
-        val execution = attempt.execution ?: run {
+        val execution = form.execution ?: run {
             fail(attempt, "统一认证会话失效，请重新登录")
             return
         }
@@ -589,7 +561,6 @@ class BuctSsoLoginManager internal constructor() : PasswordLoginGateway, Seconda
             response.use {
                 if (it.isRedirect) {
                     if (attempt.stopAtSidPortal) {
-                        writeLoginChainLog("POST_302", url.toString(), "loc=" + (it.header("Location") ?: "none"))
                         // sidportal 的 SESSION/SOURCEID_TGC/rg_objectid 已在 302 响应中种下。
                         // 2026-10-20 浏览器/独立请求实证：此时直接 GET /account 就能建立通行密钥管理上下文；
                         // 继续跟随教务或 admin-client OAuth ticket 反而会丢失可用的 sidportal 会话上下文。
@@ -607,35 +578,27 @@ class BuctSsoLoginManager internal constructor() : PasswordLoginGateway, Seconda
     }
 
     /** POST /login 返回 200 登录页：解析错误码/验证码要求 */
-    private fun handleLoginPageFailure(attempt: LoginAttempt, html: String) {
-        if (isSecondarySmsPage(html)) {
-            attempt.execution = extractHtmlField(html, "login-page-flowkey")
-                ?: extractInputValue(html, "execution")
-                ?: attempt.execution
-            attempt.secondarySmsRequired = true
-            attempt.secondaryPhoneMask = extractSecondaryPhone(html)
-            attempt.submissionInFlight.set(false)
-            attempt.callback.onSecondaryVerificationRequired(attempt.secondaryPhoneMask)
-            return
-        }
-        val errorCode = extractHtmlField(html, "login-error-code") ?: ""
-        val captchaUrl = extractHtmlField(html, "captcha-url") ?: ""
-        when (errorCode) {
-            "1030027", "1030031" -> invalidCredentials(attempt)
-            "1030028" -> fail(attempt, "账号已被锁定，请联系学校处理")
-            "1320007" -> {
-                // 验证码错误：拉取新验证码，让用户重新输入（复用当前 execution 重试）
+    private fun handleLoginPageFailure(attempt: LoginAttempt, html: String, retryingSms: Boolean = false) {
+        val form = BuctCasForm.parse(html, attempt.form)
+        attempt.form = form
+        when (form.challenge) {
+            BuctCasChallenge.INVALID_CREDENTIALS -> invalidCredentials(attempt)
+            BuctCasChallenge.LOCKED -> fail(attempt, "账号已被锁定，请联系学校处理")
+            BuctCasChallenge.CAPTCHA_INVALID, BuctCasChallenge.CAPTCHA_REQUIRED -> {
                 attempt.submissionInFlight.set(false)
-                requireCaptcha(attempt, "验证码错误，请重新输入")
+                requireCaptcha(attempt, if (form.challenge == BuctCasChallenge.CAPTCHA_INVALID) "验证码错误，请重新输入" else "请输入验证码")
             }
-            else -> {
-                if (captchaUrl.isNotBlank() || extractHtmlField(html, "recaptchaVendor").orEmpty() == "system") {
-                    attempt.submissionInFlight.set(false)
-                    requireCaptcha(attempt, "请输入验证码")
+            BuctCasChallenge.SMS_REQUIRED -> {
+                attempt.secondarySmsRequired = true
+                attempt.submissionInFlight.set(false)
+                if (retryingSms) {
+                    attempt.callback.onSecondarySmsInvalid("短信验证码错误或已过期，请重新获取")
                 } else {
-                    fail(attempt, "统一认证登录失败，请检查账号密码或稍后重试")
+                    attempt.callback.onSecondaryVerificationRequired(form.phoneMask)
                 }
             }
+            BuctCasChallenge.OTHER_FACTOR -> fail(attempt, "学校要求使用其他二次验证方式")
+            BuctCasChallenge.UNKNOWN -> fail(attempt, "统一认证未确认登录，请查看学校认证页面提示")
         }
     }
 
@@ -651,53 +614,6 @@ class BuctSsoLoginManager internal constructor() : PasswordLoginGateway, Seconda
                 attempt.callback.onCaptchaRequired(bytes)
             }
         }
-    }
-
-    /**
-     * 是否进入短信二次验证。
-     *
-     * 2026-10 起认证页改为 Angular 单页：密码校验通过但触发风控时，服务端不再跳转独立的
-     * 「二次身份验证」页面，而是照样返回 200 登录页，并在隐藏区下发：
-     *   <p id="sso-second">true</p>
-     *   <p id="current-login-type">smsLogin</p>
-     *   <p id="phone-number">138xxxxxxxx</p>
-     *   <p id="login-page-flowkey">…</p>   ← 已刷新，二次提交必须用新的
-     * 前端读到 sso-second 后只渲染短信验证码卡片；该卡片的表单 id 仍是
-     * smsNoPhoneloginForm，但它由 JS 动态插入，服务端 HTML 里搜不到，
-     * 所以只靠 "smsNoPhoneloginForm"/"二次身份验证" 两个字符串会漏判。
-     */
-    private fun isSecondarySmsPage(html: String): Boolean {
-        if (html.contains("smsNoPhoneloginForm") || html.contains("二次身份验证")) return true
-        val ssoSecond = extractHtmlField(html, "sso-second").orEmpty()
-        if (!ssoSecond.equals("true", ignoreCase = true)) return false
-        val loginType = extractHtmlField(html, "current-login-type").orEmpty()
-        return loginType.isEmpty() || loginType.equals("smsLogin", ignoreCase = true)
-    }
-
-    /**
-     * 二次验证绑定的手机号（用于展示，脱敏）。
-     * 新版页面直接给完整号码（phone-number），旧版给「已绑定手机号：181****1062」。
-     */
-    private fun extractSecondaryPhone(html: String): String {
-        val bound = extractHtmlField(html, "phone-number").orEmpty()
-        if (bound.length == 11 && bound.all { it.isDigit() }) {
-            return bound.take(3) + "****" + bound.takeLast(4)
-        }
-        val match = Regex("""已绑定手机号[：:]\s*([0-9*\s-]{7,})""").find(html)
-        return match?.groupValues?.getOrNull(1)?.trim().orEmpty()
-    }
-
-    private fun extractInputValue(html: String, name: String): String? {
-        val inputPattern = Regex("""<input[^>]*>""", RegexOption.IGNORE_CASE)
-        val namePattern = Regex("""name\s*=\s*["']""" + Regex.escape(name) + """["']""", RegexOption.IGNORE_CASE)
-        val valuePattern = Regex("""value\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
-        for (tag in inputPattern.findAll(html)) {
-            val value = tag.value
-            if (namePattern.containsMatchIn(value)) {
-                return valuePattern.find(value)?.groupValues?.getOrNull(1)
-            }
-        }
-        return null
     }
 
     private fun fetchCaptchaImage(attempt: LoginAttempt, onResult: (ByteArray?) -> Unit) {
@@ -891,17 +807,6 @@ class BuctSsoLoginManager internal constructor() : PasswordLoginGateway, Seconda
         }
     }
 
-    private fun extractHtmlField(html: String, id: String): String? {
-        val m = HTML_FIELD_PATTERN.matcher(html)
-        while (m.find()) {
-            if (m.group(1) == id) {
-                val v = m.group(2)?.trim().orEmpty()
-                return v.ifEmpty { null }
-            }
-        }
-        return null
-    }
-
     private fun execute(
         attempt: LoginAttempt,
         request: Request,
@@ -913,7 +818,7 @@ class BuctSsoLoginManager internal constructor() : PasswordLoginGateway, Seconda
         attempt.currentCall = call
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                android.util.Log.e(TAG, "buct login request failed: ${request.url}", e)
+                android.util.Log.e(TAG, "教务会话请求失败 (${e.javaClass.simpleName})")
                 if (attempt.completed.get()) return
                 if (onFailure != null) onFailure() else fail(attempt, "网络连接失败，请检查网络后重试")
             }
@@ -945,7 +850,7 @@ class BuctSsoLoginManager internal constructor() : PasswordLoginGateway, Seconda
         attempt.currentCall = call
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                android.util.Log.e(TAG, "buct cas request failed: ${request.url}", e)
+                android.util.Log.e(TAG, "统一认证请求失败 (${e.javaClass.simpleName})")
                 if (attempt.completed.get()) return
                 if (onFailure != null) onFailure() else fail(attempt, "网络连接失败，请检查网络后重试")
             }
@@ -1057,12 +962,10 @@ class BuctSsoLoginManager internal constructor() : PasswordLoginGateway, Seconda
         val completed = AtomicBoolean(false)
         val submissionInFlight = AtomicBoolean(false)
         @Volatile var currentCall: Call? = null
-        @Volatile var execution: String? = null
-        @Volatile var aesKey: String? = null
+        @Volatile var form: BuctCasForm? = null
         @Volatile var sawServiceTicket: Boolean = false
         @Volatile var captchaMessage: String? = null
         @Volatile var secondarySmsRequired: Boolean = false
-        @Volatile var secondaryPhoneMask: String = ""
         val deviceId: String = DEVICE_ID_FIXED
         private var csrfKeyCache: String? = null
         private var csrfValueCache: String? = null
@@ -1082,8 +985,7 @@ class BuctSsoLoginManager internal constructor() : PasswordLoginGateway, Seconda
         fun csrfValue(): String = csrfValueCache ?: csrfKey().let { csrfValueCache!! }
 
         fun resetStage() {
-            execution = null
-            aesKey = null
+            form = null
             sawServiceTicket = false
             submissionInFlight.set(false)
             currentCall = null
@@ -1123,8 +1025,6 @@ class BuctSsoLoginManager internal constructor() : PasswordLoginGateway, Seconda
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/139.0.0.0 Mobile Safari/537.36"
         const val BROWSER_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
-        private val HTML_FIELD_PATTERN =
-            Pattern.compile("<p[^>]*id=\"([^\"]+)\"[^>]*>(.*?)</p>", Pattern.DOTALL)
     }
 
     /** 模拟 Windows Chrome 完整指纹请求头；通行密钥注册登录必须携带，服务器按此分级 SESSION。 */
