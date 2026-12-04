@@ -50,9 +50,9 @@ class TaskTableParserTest {
                     courseName = "线性代数A",
                     hwtid = "hw1",
                     title = "第十次作业",
-                    deadlineText = "2026-11-25 23:59",
+                    deadline = "2026-11-25 23:59",
                     deadlineMillis = TaskTableParser.parseDateTimeMillis("2026-11-25 23:59"),
-                    submitted = false,
+                    hasResult = false,
                     canSubmit = true
                 )
             ),

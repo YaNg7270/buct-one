@@ -52,8 +52,10 @@ internal fun validateLegacyProfile(
     }
 
     val profileNameField = doc.selectFirst(
-        ".index_grxx .media-heading,input[name=xm],span[name=xm],div[name=xm],.student-name,[name=studentName],#studentName,#xhxm"
+        ".index_grxx .media-heading,.index_grxx .user-name,input[name=xm],span[name=xm],div[name=xm],.student-name,[name=studentName],#studentName,#xhxm"
     ) != null || doc.select(".media-heading,.user-name").any { it.text().trim().endsWith("学生") || it.text().trim().endsWith("同学") } ||
+        (id.isNotBlank() && doc.selectFirst("input[name=xh],input[name=studentId],.student-id,#xh") != null &&
+            doc.selectFirst("h4.media-heading,.user-name") != null) ||
         doc.select(".middletopdwxxtit").any { it.text().replace(" ", "").trimEnd('：', ':') == "学生姓名" } ||
         (id.isNotEmpty() && doc.select(".infoContentTitle,.userInfo,.user-info").any { it.text().contains(id) && it.text().contains(name) })
     if (name.isNotBlank() && profileNameField) {
