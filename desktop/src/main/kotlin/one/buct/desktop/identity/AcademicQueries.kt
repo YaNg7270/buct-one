@@ -44,30 +44,84 @@ internal class AcademicQueries(private val client: OkHttpClient) {
         }
     }
 
-    fun grades(year: Int, semester: Int): List<AcademicGrade> {
+    fun grades(year: Int, semester: Int): List<AcademicGrade> =
+        gradePages(form(year, semester), AcademicTerm.of(year, semester).id)
+
+    // AcademicStudyReader.zfTerm(null) uses two empty filters for the entire ZF transcript.
+    fun allGrades(): List<AcademicGrade> = gradePages(FormBody.Builder().add("xnm", "").add("xqm", ""), "")
+
+    fun officialGpa(): Double? {
+        val doc = Jsoup.parse(fetch(Request.Builder().url(school.overallGradesUrl).build()))
+        // Don't interpret a semester GPA, an earned-credit figure, or an unrelated colored number as cumulative.
+        val label = Regex("""((?:(?:[本该]?学期|累计|总)?平均学分绩点|(?:[本该]?学期|累计|总)绩点)(?:\s*[（(]GPA[）)])?|[（(]GPA[）)])\s*[：:]\s*(\d+(?:\.\d+)?)(?![\d.])""", RegexOption.IGNORE_CASE)
+        val match = label.findAll(doc.text()).firstOrNull { "学期" !in it.groupValues[1] }
+        if (match != null) {
+            val point = match.groupValues[2].toDoubleOrNull()
+            return point?.takeIf { it in 0.0..com.buct.course.model.BuctGpaScale.MAX_GPA }
+                ?: throw IOException("学校累计绩点超出预期范围")
+        }
+        if (doc.selectFirst("input[name=xh_id], [xfyqjd_id]") == null)
+            throw IOException("学校学业情况页缺少可识别的累计信息")
+        return null
+    }
+
+    private fun gradePages(filters: FormBody.Builder, selectedTerm: String): List<AcademicGrade> {
         val all = mutableListOf<AcademicGrade>()
+        val seenPages = mutableSetOf<List<AcademicGrade>>()
         val url = school.fullBasePath + school.gradesPath + "?doType=query&gnmkdm=" + school.gradeGnmkdm
         for (page in 1..40) {
-            val body = form(year, semester).add("queryModel.showCount", "1500")
+            val body = filters.build().newForm().add("queryModel.showCount", "1500")
                 .add("queryModel.currentPage", page.toString()).add("queryModel.sortName", "")
                 .add("queryModel.sortOrder", "asc").add("time", "0").build()
             val data = query(url, body)
+            if (data.has("success") && !data.optBoolean("success", true) ||
+                data.optInt("code", 0) in 400..599 || data.optString("status").lowercase() in setOf("error", "fail", "failed"))
+                throw IOException("学校成绩查询未成功")
             val rows = data.optJSONArray("items") ?: throw IOException("学校成绩响应格式已变化")
-            for (i in 0 until rows.length()) {
+            val batch = List(rows.length()) { i ->
                 val row = rows.requireRow(i)
                 val name = row.field("kc_mc", "kcmc", "KCMC", "courseName")
                 if (name.isEmpty()) throw IOException("学校成绩记录缺少课程名称")
-                all += AcademicGrade(name, row.field("zcjstr", "cj", "zcj", "CJ"), row.field("xf", "XF"),
-                    row.field("jd", "xfjd", "JD"), row.field("kcsx", "kcxzmc", "kcxz", "kclbmc"),
-                    AcademicTerm.of(year, semester).id, row.field("kch", "kch_id"), row.field("kkbmmc", "jgmc"),
+                val best = row.field("MAXCJ", "maxcj")
+                val nature = row.field("ksxzmc", "ksxz", "KSXZMC", "KSXZ").ifBlank {
+                    when {
+                        best.isNotEmpty() && best == row.field("CXCJ", "cxcj") -> "重修"
+                        best.isNotEmpty() && best == row.field("BKCJ", "bkcj") -> "补考"
+                        else -> ""
+                    }
+                }
+                AcademicGrade(name, row.field("zcjstr", "MAXCJ", "maxcj", "cj", "zcj", "CJ"), row.field("xf", "XF"),
+                    row.field("jd", "xfjd", "JD"), row.field("kcsx", "kcxzmc", "kcxz", "kclbmc", "KCXZMC"),
+                    row.gradeTerm().ifEmpty { selectedTerm }, row.field("kch", "kch_id", "KCH"), row.field("kkbmmc", "jgmc"),
                     row.field("jxb_id", "jx0404id"),
-                    listOf(row.field("ksxzmc","ksxz"),row.field("cjbs")).filter(String::isNotBlank).joinToString(" · "))
+                    listOf(nature,row.field("cjbs", "CJBS")).filter(String::isNotBlank).joinToString(" · "))
             }
-            val totalPages = data.optInt("totalPage", -1)
-            if (totalPages <= page) return all
-            if (rows.length() == 0) throw IOException("学校成绩分页不完整")
+            if (batch.isNotEmpty() && !seenPages.add(batch)) throw IOException("学校成绩返回重复分页")
+            all.addAll(batch)
+            val pages = data.optInt("totalPage", -1)
+            val total = listOf("totalResult", "totalCount", "records", "count")
+                .firstNotNullOfOrNull { data.optInt(it, -1).takeIf { n -> n >= 0 } }
+            if (total != null && (all.size > total || (pages >= 0 && page >= pages && all.size < total)))
+                throw IOException("学校成绩总数与分页不一致")
+            if (total != null && all.size == total || total == null && (pages in 0..page || pages < 0 && batch.size < 1500)) return all
+            if (batch.isEmpty()) throw IOException("学校成绩分页不完整")
         }
         throw IOException("学校成绩分页数超出预期")
+    }
+
+    private fun JSONObject.gradeTerm(): String {
+        val combined = field("xnxqid", "xnxq01id", "xnxq", "term")
+        Regex("""(\d{4})-(\d{4})-([123])""").matchEntire(combined)?.let {
+            if (it.groupValues[2].toInt() == it.groupValues[1].toInt() + 1) return combined
+        }
+        val year = field("xnm", "XNM", "xn", "xnmc").take(4).toIntOrNull()?.takeIf { it in 1900..2199 } ?: return ""
+        val part = when (field("xqm", "XQM", "xq", "xqmc")) {
+            "3", "1", "第一学期" -> 1
+            "12", "2", "第二学期" -> 2
+            "16", "第三学期", "小学期" -> 3
+            else -> return ""
+        }
+        return AcademicTerm.of(year, part).id
     }
 
     fun exams(year: Int, semester: Int): List<AcademicExam> {

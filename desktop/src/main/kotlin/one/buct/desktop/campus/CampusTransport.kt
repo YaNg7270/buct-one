@@ -29,8 +29,17 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
         htmlRedirects: Boolean = true,
         allowLoginForm: Boolean = false,
         allowedPath: (HttpUrl) -> Boolean = { true },
+        upgradeRedirectHosts: Set<String> = emptySet(),
         stopAt: (HttpUrl) -> Boolean = { false }
     ): CampusResponse {
+        fun redirected(from: HttpUrl, location: String): HttpUrl {
+            val url = from.resolve(location) ?: throw CampusUnavailable("学校返回了无效的跳转地址")
+            return if (authNavigation && url.scheme == "http" && url.port == 80 &&
+                url.encodedUsername.isEmpty() && url.encodedPassword.isEmpty() &&
+                url.host in hosts && url.host in upgradeRedirectHosts) {
+                url.newBuilder().scheme("https").port(443).build()
+            } else url
+        }
         var next = request
         repeat(14) {
             val url = next.url
@@ -41,11 +50,11 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
             client.newCall(next).execute().use { response ->
                 if (response.code in setOf(301, 302, 303, 307, 308)) {
                     if (!authNavigation || next.method != "GET") throw CampusUnavailable("业务会话已过期，请重新登录")
-                    val target = response.header("Location")?.let { url.resolve(it) } ?: throw CampusUnavailable("服务重定向无效")
+                    val target = response.header("Location")?.let { redirected(url, it) } ?: throw CampusUnavailable("服务重定向无效")
                     next = Request.Builder().url(target).build()
                     return@repeat
                 }
-                if (!response.isSuccessful) throw CampusUnavailable("学校服务返回 HTTP ${response.code}")
+                if (!response.isSuccessful) throw CampusUnavailable("学校服务返回 HTTP ${response.code}", response.code)
                 val body = response.body ?: throw CampusUnavailable("学校服务未返回内容")
                 val source = body.source()
                 if (body.contentLength() > MAX_BYTES || source.request(MAX_BYTES + 1)) throw CampusUnavailable("学校响应超过大小限制")
@@ -59,7 +68,7 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
                     val jsLocation = HTML_REDIRECT.find(text)?.groupValues?.get(1)
                     val metaLocation = Jsoup.parse(text).selectFirst("meta[http-equiv=refresh]")?.attr("content")
                         ?.substringAfter("url=", "")?.trim()?.trim(39.toChar(), '"')?.takeIf { it.isNotEmpty() }
-                    val redirect = (jsLocation ?: metaLocation)?.let(url::resolve)
+                    val redirect = (jsLocation ?: metaLocation)?.let { redirected(url, it) }
                     if (redirect != null && redirect != url) {
                         next = Request.Builder().url(redirect).build()
                         return@repeat
@@ -71,8 +80,11 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
         throw CampusUnavailable("学校登录跳转次数过多")
     }
 
-    fun openSession(entry: String, hosts: Set<String>, stopAt: (HttpUrl) -> Boolean = { false }) =
-        execute(Request.Builder().url(entry).build(), hosts + CAS_HOST, authNavigation = true, stopAt = stopAt)
+    fun openSession(
+        entry: String, hosts: Set<String>, upgradeRedirectHosts: Set<String> = emptySet(),
+        allowedPath: (HttpUrl) -> Boolean = { true }, stopAt: (HttpUrl) -> Boolean = { false }
+    ) = execute(Request.Builder().url(entry).build(), hosts + CAS_HOST, authNavigation = true,
+        allowedPath = allowedPath, upgradeRedirectHosts = upgradeRedirectHosts, stopAt = stopAt)
 
     fun webVpnStatus(): CampusRow {
         val host = "w.buct.edu.cn"
@@ -82,6 +94,7 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
         val callback = "$WEBVPN_LOGIN_URL?cas_login=true"
         val page = openSession(cas(callback), setOf(host))
         if (page.url.host != host) throw CampusUnavailable("学校 WebVPN 尚未完成标准登录")
+        if (page.url.encodedPath.startsWith("/wengine-vpn/failed")) throw CampusUnavailable("学校 WebVPN 返回登录失败，请在浏览器完成学校验证")
         val hasTicket = client.cookieJar.loadForRequest("https://$host/".toHttpUrl()).any {
             it.name == "wengine_vpn_ticketw_buct_edu_cn" && it.value.isNotBlank() && it.expiresAt > System.currentTimeMillis()
         }

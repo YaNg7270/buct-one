@@ -68,15 +68,34 @@ internal class DeskStore(root: Path, account: String, val demo: Boolean = false)
         } }
     }
     fun saveGrades(term: Term, data: List<AcademicGrade>) {
+        saveGradeRows("grades-${term.key}.dat", data)
+    }
+    fun grades(term: Term): List<AcademicGrade>? = gradeRows("grades-${term.key}.dat")
+    fun saveAllGrades(data: List<AcademicGrade>) = saveGradeRows("grades-all.dat", data)
+    fun allGrades(): List<AcademicGrade>? = gradeRows("grades-all.dat")
+    private fun saveGradeRows(file: String, data: List<AcademicGrade>) {
         val rows=JSONArray()
         data.forEach { g -> rows.put(JSONArray(listOf(g.name,g.score,g.credits,g.gradePoint,g.type,g.term,g.code,g.college,g.sectionId,g.detail))) }
-        save("grades-${term.key}.dat",JSONObject().put("rows",rows))
+        save(file,JSONObject().put("rows",rows))
     }
-    fun grades(term: Term): List<AcademicGrade>? {
-        val rows = read("grades-${term.key}.dat")?.getJSONArray("rows") ?: return null
+    private fun gradeRows(file: String): List<AcademicGrade>? {
+        val rows = read(file)?.getJSONArray("rows") ?: return null
         return List(rows.length()) { i -> rows.getJSONArray(i).let { r ->
             AcademicGrade(r.getString(0),r.getString(1),r.getString(2),r.getString(3),r.optString(4),r.optString(5),r.optString(6),r.optString(7),r.optString(8),r.optString(9))
         } }
+    }
+    fun saveOfficialGpa(value: OfficialGpa) =
+        save("official-gpa.dat", JSONObject().put("value", value.point ?: JSONObject.NULL))
+    fun officialGpa(): OfficialGpa? = read("official-gpa.dat")?.let {
+        OfficialGpa(if (it.get("value") == JSONObject.NULL) null else it.getDouble("value"))
+    }
+    fun saveAcademicSelection(term: Term, allTerms: Boolean) = save("academic-selection.dat",
+        JSONObject().put("year", term.year).put("semester", term.semester).put("allTerms", allTerms))
+    fun academicSelection(): Pair<Term, Boolean>? = read("academic-selection.dat")?.let {
+        val year = it.getInt("year")
+        val semester = it.getInt("semester")
+        require(year in 1900..2199 && semester in 1..3)
+        Term(year, semester) to it.getBoolean("allTerms")
     }
     fun tasks(): List<LocalTask> {
         val rows=read("tasks.dat")?.getJSONArray("rows") ?: return if (demo) Demo.tasks() else emptyList()
@@ -105,6 +124,13 @@ internal object Demo {
     val grades=listOf(AcademicGrade("物理化学","91","4","4.00","必修"),AcademicGrade("高等数学","88","5","3.70","必修"),
         AcademicGrade("工程制图","94","2","4.00","必修"),AcademicGrade("大学英语","85","3","3.30","必修"),
         AcademicGrade("化工原理实验","优秀","2","","实践"))
+    fun gradeBook(selected: Term, current: Term = Term.today()): GradeBook {
+        val previous = if (current.semester == 1) Term(current.year - 1, 2) else Term(current.year, 1)
+        fun id(t: Term) = com.buct.course.academic.AcademicTerm.of(t.year, t.semester).id
+        val all = grades.map { it.copy(term=id(current)) } +
+            AcademicGrade("普通化学", "82", "3", "3.00", "必修", id(previous), "DEMO-CHEM")
+        return GradeBook(all.filter { it.term == id(selected) }, all, OfficialGpa(null))
+    }
     fun tasks():List<LocalTask> {
         val now=LocalDate.now(campusZone)
         return listOf(LocalTask("demo-1","整理化工原理实验记录",now.plusDays(1)),LocalTask("demo-2","提交工程制图作业",now.plusDays(3)))

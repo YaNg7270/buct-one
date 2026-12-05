@@ -34,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.buct.course.academic.AcademicGrade
 import com.buct.course.academic.AcademicScheduleEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -90,12 +89,31 @@ internal fun Workspace(
         )
     }
     var term by remember { mutableStateOf(Term.today()) }
+    var allTerms by remember { mutableStateOf(false) }
+    var selectionReady by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    LaunchedEffect(store) {
+        runCatching { withContext(Dispatchers.IO) { store.academicSelection() } }
+            .onSuccess { selection -> selection?.let { term = it.first; allTerms = it.second } }
+            .onFailure { message = "未能读取上次选择的学期" }
+        selectionReady = true
+    }
+    if (!selectionReady) return
+    fun changeSelection(next: Term, showAll: Boolean) {
+        term = next
+        allTerms = showAll
+        runCatching { store.saveAcademicSelection(next, showAll) }
+            .onFailure { message = "无法保存学期选择" }
+    }
+    val academicView = view == View.HOME || view == View.SCHEDULE || view == View.GRADES
+    var openedAcademic by remember(term) { mutableStateOf(academicView) }
+    LaunchedEffect(academicView, term) { if (academicView) openedAcademic = true }
     var tasks by remember { mutableStateOf(emptyList<LocalTask>()) }
     var schedule by remember(term) { mutableStateOf<List<AcademicScheduleEntry>?>(null) }
     var personal by remember(term) { mutableStateOf(emptyList<AcademicScheduleEntry>()) }
     var editPersonal by remember { mutableStateOf(false) }
     val displaySchedule = if (schedule == null && personal.isEmpty()) null else schedule.orEmpty() + personal
-    var grades by remember(term) { mutableStateOf<List<AcademicGrade>?>(null) }
+    var gradeBook by remember(term) { mutableStateOf(GradeBook()) }
     var monday by remember(term) { mutableStateOf<LocalDate?>(null) }
     var dueForm by remember { mutableStateOf(false) }
     var termForm by remember { mutableStateOf(false) }
@@ -105,7 +123,7 @@ internal fun Workspace(
     var refreshId by remember(term) { mutableStateOf(0) }
     var syncing by remember(term) { mutableStateOf(false) }
     var state by remember(term) { mutableStateOf(if (demo) "演示数据" else "尚未同步") }
-    var message by remember { mutableStateOf("") }
+    var academicMessage by remember(term) { mutableStateOf("") }
     val date = LocalDate.now(campusZone)
     var week by remember(term) { mutableIntStateOf(1) }
 
@@ -119,40 +137,48 @@ internal fun Workspace(
             .onSuccess { personal = it }
             .onFailure { message = "未能读取本机自定义课程" }
     }
-    LaunchedEffect(term, refreshId) {
+    LaunchedEffect(term, refreshId, openedAcademic) {
         val selected = term
         syncing = false
         val stored = runCatching {
             withContext(Dispatchers.IO) {
-                Triple(store.schedule(selected), store.grades(selected), store.firstMonday(selected))
+                Triple(store.schedule(selected), store.gradeBook(selected), store.firstMonday(selected))
             }
         }
         stored.onSuccess { (cs, gs, first) ->
             schedule = if (demo) Demo.courses else cs
-            grades = if (demo) Demo.grades else gs
+            gradeBook = if (demo) Demo.gradeBook(selected) else gs
             monday = first ?: if (demo) date.minusDays((date.dayOfWeek.value - 1).toLong()).minusWeeks(10) else null
             if (refreshId == 0) {
                 week = monday?.let { (ChronoUnit.DAYS.between(it, date) / 7 + 1).toInt().coerceIn(1, 25) } ?: 1
             }
-            state = if (demo) "演示数据" else if (cs != null || gs != null) "本机缓存" else "尚未同步"
-        }.onFailure { message = "无法读取当前账号的本机缓存" }
-        if (refreshId == 0 || demo) return@LaunchedEffect
+            state = if (demo) "演示数据" else if (cs != null || gs.semester != null || gs.all != null) "本机缓存" else "尚未同步"
+        }.onFailure { academicMessage = "无法读取当前账号的本机教务缓存，可点击“同步教务”重新获取" }
+        if (!openedAcademic || demo || stored.isFailure && refreshId == 0) return@LaunchedEffect
+        val force = refreshId > 0
+        if (!force && schedule != null && !gradeBook.needsSync) return@LaunchedEffect
         syncing = true
         val errors = mutableListOf<String>()
         try {
-            val cs = withContext(Dispatchers.IO) {
-                runCatching { identity.schedule(user, selected.year, selected.semester).also { store.saveSchedule(selected, it) } }
+            if (force || schedule == null) {
+                val cs = withContext(Dispatchers.IO) {
+                    runCatching { identity.schedule(user, selected.year, selected.semester).also { store.saveSchedule(selected, it) } }
+                }
+                cs.onSuccess { schedule = it }.onFailure { errors += "课表：" + (it.message ?: "同步失败") }
             }
-            cs.onSuccess { schedule = it }.onFailure { errors += "课表：" + (it.message ?: "同步失败") }
-            val gs = withContext(Dispatchers.IO) {
-                runCatching { identity.grades(user, selected.year, selected.semester).also { store.saveGrades(selected, it) } }
+            if (force || gradeBook.needsSync) {
+                val previous = gradeBook
+                val (updated, gradeErrors) = withContext(Dispatchers.IO) {
+                    store.syncGradeBook(selected, previous, force, { identity.allGrades(user) },
+                        { identity.grades(user, selected.year, selected.semester) }, { identity.officialGpa(user) })
+                }
+                gradeBook = updated
+                errors += gradeErrors
             }
-            gs.onSuccess { grades = it }.onFailure { errors += "成绩：" + (it.message ?: "同步失败") }
             state = if (errors.isEmpty()) "已同步"
-            else if (cs.isSuccess || gs.isSuccess) "部分已同步"
-            else if (schedule != null || grades != null) "本机缓存"
+            else if (schedule != null || gradeBook.semester != null || gradeBook.official?.point != null) "部分数据可用"
             else "尚未同步"
-            message = if (errors.isEmpty()) "课表和成绩已同步" else errors.joinToString("  ·  ")
+            academicMessage = if (errors.isEmpty()) "" else errors.joinToString("  ·  ")
         } finally {
             syncing = false
         }
@@ -199,7 +225,7 @@ internal fun Workspace(
     val statusDotColor = when {
         syncing -> p.signal
         state == "已同步" || state == "演示数据" -> p.good
-        state == "部分已同步" -> p.signal
+        state == "部分数据可用" -> p.signal
         else -> p.secondary
     }
 
@@ -290,7 +316,7 @@ internal fun Workspace(
                         lines = 1,
                     )
 
-                    Row(
+                    if (academicView) Row(
                         Modifier
                             .clip(RoundedCornerShape(18.dp))
                             .background(p.surface)
@@ -312,7 +338,7 @@ internal fun Workspace(
                     if (view in listOf(View.HOME, View.SCHEDULE, View.GRADES, View.SERVICES)) {
                         Action(term.label, { termForm = true })
                     }
-                    if (view in listOf(View.HOME, View.SCHEDULE, View.GRADES) && !demo) {
+                    if (academicView && !demo) {
                         Action(
                             label = if (syncing) "同步中…" else "同步教务",
                             onClick = { refreshId++ },
@@ -323,7 +349,8 @@ internal fun Workspace(
                 }
                 Divider(color = p.border)
 
-                if (message.isNotBlank()) {
+                val banner = message.ifBlank { if (academicView) academicMessage else "" }
+                if (banner.isNotBlank()) {
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -333,8 +360,8 @@ internal fun Workspace(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Box(Modifier.width(3.dp).height(18.dp).background(p.signal, RoundedCornerShape(2.dp)))
-                        Label(message, 12, p.text, modifier = Modifier.weight(1f), lines = 4)
-                        Action("关闭", { message = "" })
+                        Label(banner, 12, p.text, modifier = Modifier.weight(1f), lines = 4)
+                        Action("关闭", { if (message.isNotBlank()) message = "" else academicMessage = "" })
                     }
                     Divider(color = p.border)
                 }
@@ -345,7 +372,7 @@ internal fun Workspace(
                         View.HOME -> Dashboard(
                             wide = wide,
                             courses = displaySchedule,
-                            grades = grades,
+                            grades = gradeBook.semester,
                             tasks = tasks,
                             week = week,
                             date = date,
@@ -368,7 +395,7 @@ internal fun Workspace(
                             report = { text -> message = text },
                             edit = { editPersonal = true },
                         )
-                        View.GRADES -> GradesView(grades)
+                        View.GRADES -> GradesView(gradeBook, allTerms, { changeSelection(term, it) })
                         View.TASKS -> TasksView(
                             tasks,
                             repo,
@@ -412,7 +439,7 @@ internal fun Workspace(
     }
     if (termForm) {
         TermDialog(term, { termForm = false }) {
-            term = it
+            changeSelection(it, if (view == View.GRADES) false else allTerms)
             termForm = false
         }
     }

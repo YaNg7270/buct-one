@@ -26,17 +26,23 @@ internal fun networkStatus(http: CampusTransport): List<CampusRow> {
     val host = "tree.buct.edu.cn"
     val url = "https://$host/cgi-bin/rad_user_info".toHttpUrl().newBuilder()
         .addQueryParameter("callback", "buctDesktopStatus").addQueryParameter("_", System.currentTimeMillis().toString()).build()
-    val raw = http.execute(Request.Builder().url(url).header("Referer", "https://$host/").build(), setOf(host)).text.trim()
-    val value = if (raw.startsWith("buctDesktopStatus(") && raw.trimEnd(';').endsWith(")")) {
-        raw.trimEnd(';').removePrefix("buctDesktopStatus(").dropLast(1)
-    } else raw
-    val status = when (JSONObject(value).getString("error")) {
+    val raw = http.execute(Request.Builder().url(url).header("Referer", "https://$host/").build(), setOf(host)).text
+    return listOf(networkAttachmentStatus(raw))
+}
+
+internal fun networkAttachmentStatus(raw: String): CampusRow {
+    val trimmed = raw.trim()
+    val value = if (trimmed.startsWith("{") && trimmed.endsWith("}")) trimmed else
+        networkCallback.matchEntire(trimmed)?.groupValues?.get(1) ?: throw CampusUnavailable("校园网未返回可识别的在线状态")
+    val status = when (JSONObject(value).optString("error").trim().lowercase()) {
         "ok" -> "当前网络连接已通过校园网认证"
         "not_online_error", "not_online", "offline" -> "当前网络连接未登录校园网"
         else -> throw CampusUnavailable("校园网未返回可识别的在线状态")
     }
-    return listOf(CampusRow(status, "仅显示当前网络的连接状态，不包含个人账单或账户余额"))
+    return CampusRow(status, "仅显示当前网络的连接状态，不包含个人账单或账户余额")
 }
+
+private val networkCallback = Regex("""buctDesktopStatus\s*\(\s*(\{.*\})\s*\)\s*;?""", RegexOption.DOT_MATCHES_ALL)
 
 /** Separate, memory-only card session. A card query requires a successful explicit password grant. */
 internal class CardActivity(client: OkHttpClient) {
@@ -98,15 +104,25 @@ internal class CardActivity(client: OkHttpClient) {
             .put("endtime", end.toString()).put("datetype", "1").put("tradetype", "-1").put("pageNumber", 0).put("pageSize", 20)
         val reply = post("/business/thirdQuerSelfTrade", body)
         if (!reply.optBoolean("success")) {
-            if (reply.optString("message") == "WEB20006") return emptyList()
-            if (reply.optString("message") == "WEB20004") { holder = null; synchronized(cookies) { cookies.clear() } }
+            val code = reply.optString("message").trim()
+            if (code.equals("WEB20006", ignoreCase = true)) return emptyList()
+            if (code.equals("WEB20004", ignoreCase = true)) {
+                holder = null
+                synchronized(cookies) { cookies.clear() }
+                throw CampusUnavailable("校园卡会话已过期，请使用校园卡口令重新认证")
+            }
             throw CampusUnavailable("未能读取本人校园卡流水，请检查持卡人认证")
         }
-        val entries = reply.getJSONObject("resultData").getJSONArray("rows")
-        return (0 until entries.length()).map { i ->
-            val row = entries.getJSONObject(i)
-            val title = row.optString("mername").ifBlank { row.optString("txname") }.ifBlank { row.optString("summary") }.ifBlank { "校园卡交易" }
-            val rawDate = row.optString("txdate")
+        val result = reply.optJSONObject("resultData") ?: throw CampusUnavailable("校园卡响应缺少流水信息")
+        val entries = result.optJSONArray("rows")
+        val rows = (0 until (entries?.length() ?: 0)).map { i ->
+            val row = entries?.optJSONObject(i) ?: throw CampusUnavailable("校园卡返回了不可识别的流水")
+            fun field(key: String) = if (row.isNull(key)) "" else row.optString(key).trim()
+            if (listOf("txamt", "txdate", "balance", "mername", "summary", "txname").all { field(it).isEmpty() }) {
+                throw CampusUnavailable("校园卡返回了缺少明细的流水")
+            }
+            val title = field("mername").ifBlank { field("txname") }.ifBlank { field("summary") }.ifBlank { "校园卡交易" }
+            val rawDate = field("txdate")
             val date = rawDate.toLongOrNull()?.let {
                 val instant = if (it in 1_000_000_000..9_999_999_999) Instant.ofEpochSecond(it) else Instant.ofEpochMilli(it)
                 DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZONE).format(instant)
@@ -115,6 +131,8 @@ internal class CardActivity(client: OkHttpClient) {
             val parts = listOfNotNull(date.ifBlank { null }, amount("txamt")?.let { "交易 $it 元" }, amount("balance")?.let { "交易后余额 $it 元" })
             CampusRow(title, parts.joinToString(" · "))
         }
+        verifyFirstPage(result, "rows", "total", rows.size, "校园卡流水")
+        return rows
     }
 
     private fun post(path: String, payload: JSONObject): JSONObject {

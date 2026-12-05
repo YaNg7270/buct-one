@@ -15,48 +15,6 @@ import com.buct.course.model.BuctGpaScale
 import java.util.Locale
 import kotlin.math.ceil
 
-internal data class GradeBasis(val credits: Double, val points: Double, val courses: Int,
-                               val repeats: Int, val makeup: Int) {
-    val average: Double? get() = if (credits > 0) points / credits else null
-}
-
-internal fun gradeBasis(grades: List<AcademicGrade>): GradeBasis {
-    val best = linkedMapOf<String,Pair<Double,Double>>()
-    var repeats = 0
-    var makeup = 0
-    for (grade in grades) {
-        val nature = grade.detail + " " + grade.type
-        if ("重修" in nature) repeats++
-        if ("补考" in nature) makeup++
-        val name = grade.name.trim()
-        val score = grade.score.trim()
-        val credit = grade.credits.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 } ?: continue
-        if (name.isEmpty() || "素质教育" in grade.type || "体育" in name ||
-            BuctGpaScale.isPassFailGrade(score) || score.lowercase(Locale.ROOT) in setOf("","--","null","未出分","缓考","免修","缺考")) continue
-        val point = grade.gradePoint.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..BuctGpaScale.MAX_GPA }
-            ?: run {
-                val numeric = score.toDoubleOrNull()
-                when {
-                    numeric != null && (!numeric.isFinite() || numeric !in 0.0..100.0) -> null
-                    "补考" in nature && BuctGpaScale.isCreditEarned(score) -> 1.0
-                    else -> BuctGpaScale.gradePointFromScore(score)
-                }
-            } ?: continue
-        val key = if (grade.code.isNotBlank()) "id:" + grade.code.trim().uppercase(Locale.ROOT)
-            else "name:" + name.replace('（','(').replace('）',')').replace(" ","")
-        if (point > (best[key]?.first ?: -1.0)) best[key] = point to credit
-    }
-    return GradeBasis(best.values.sumOf { it.second },best.values.sumOf { it.first * it.second },best.size,repeats,makeup)
-}
-
-internal fun targetAverage(basis: GradeBasis, target: Double, futureCredits: Double): Double? {
-    if (basis.average == null || !target.isFinite() || target !in 0.0..BuctGpaScale.MAX_GPA ||
-        !futureCredits.isFinite() || futureCredits <= 0) return null
-    // Equivalent to (target * (existingCredits + futureCredits) - weightedPoints) / futureCredits.
-    val required = target + (target * basis.credits - basis.points) / futureCredits
-    return required.takeIf(Double::isFinite)?.coerceAtLeast(0.0)
-}
-
 @Composable internal fun GradePlanning(grades: List<AcademicGrade>) {
     val basis = remember(grades) { gradeBasis(grades) }
     var target by remember { mutableStateOf("3.50") }

@@ -1613,7 +1613,36 @@ internal fun ScheduleView(
 }
 
 @Composable
-internal fun GradesView(data: List<AcademicGrade>?) {
+internal fun GradesView(book: GradeBook, allTerms: Boolean, setAllTerms: (Boolean) -> Unit) {
+    val p = Theme.current
+    val basis = remember(book.all) { book.all?.let(::gradeBasis) }
+    val official = book.official?.point
+    val source = when {
+        official != null -> "学校学业情况页公布"
+        basis?.average != null -> "按全部学期成绩估算 · ${basis.courses} 门计绩课程"
+        book.all != null -> "全部学期暂无可计绩成绩"
+        else -> "尚无学校累计值或完整成绩"
+    }
+    Column(Modifier.fillMaxSize()) {
+        CardBox(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 14.dp)) {
+            Section("累计绩点") {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Action("所选学期", { setAllTerms(false) }, primary = !allTerms)
+                    Action("全部学期", { setAllTerms(true) }, primary = allTerms)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TabularFigure((official ?: basis?.average)?.let { "%.2f".format(Locale.ROOT, it) } ?: "—",
+                    size = 25, color = p.signal, weight = FontWeight.SemiBold)
+                Label(source, 12, p.secondary, lines = 2)
+            }
+        }
+        GradeTable(if (allTerms) book.all else book.semester, allTerms)
+    }
+}
+
+@Composable
+private fun GradeTable(data: List<AcademicGrade>?, allTerms: Boolean) {
     val p = Theme.current
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("全部") }
@@ -1621,16 +1650,13 @@ internal fun GradesView(data: List<AcademicGrade>?) {
 
     if (data == null) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
-            Empty("本学期尚未同步成绩，请点击上方“同步教务”。")
+            Empty(if (allTerms) "尚未取得全部学期成绩，可点击“同步教务”重试。" else "尚未取得所选学期成绩，可点击“同步教务”重试。")
         }
         return
     }
 
     val gpa = remember(data) { weightedGpa(data) }
-    val credits = remember(data) {
-        data.filter { BuctGpaScale.isCreditEarned(it.score) }
-            .sumOf { it.credits.toDoubleOrNull() ?: 0.0 }
-    }
+    val credits = remember(data) { earnedGradeCredits(data) }
     val passedCount = remember(data) { data.count { BuctGpaScale.isCreditEarned(it.score) } }
     val passRatio = if (data.isEmpty()) null else (passedCount.toFloat() / data.size)
     val bands = listOf(
@@ -1724,7 +1750,7 @@ internal fun GradesView(data: List<AcademicGrade>?) {
                         metricBlock(
                             title = "加权平均 GPA",
                             figure = gpa?.let { "%.2f".format(Locale.ROOT, it) } ?: "—",
-                            note = "按当前学期可计成绩计算",
+                            note = if (allTerms) "按全部学期可计成绩计算" else "按所选学期可计成绩计算",
                             valueColor = p.signal,
                             mod = Modifier.weight(1.25f),
                         )
@@ -1759,7 +1785,7 @@ internal fun GradesView(data: List<AcademicGrade>?) {
                             metricBlock(
                                 title = "加权平均 GPA",
                                 figure = gpa?.let { "%.2f".format(Locale.ROOT, it) } ?: "—",
-                                note = "当前学期可计成绩",
+                                note = if (allTerms) "全部学期可计成绩" else "所选学期可计成绩",
                                 valueColor = p.signal,
                                 mod = Modifier.weight(1f),
                             )
@@ -1848,7 +1874,7 @@ internal fun GradesView(data: List<AcademicGrade>?) {
                 }
 
                 if (rows.isEmpty()) {
-                    Empty(if (data.isEmpty()) "学校已返回本学期无成绩。" else "没有符合条件的成绩记录。")
+                    Empty(if (data.isEmpty()) "学校已返回此范围内无成绩。" else "没有符合条件的成绩记录。")
                 } else {
                     Column(Modifier.fillMaxWidth()) {
                         if (wideTable) {
@@ -1897,6 +1923,7 @@ internal fun GradesView(data: List<AcademicGrade>?) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Label(g.name, 14, p.text, FontWeight.SemiBold, lines = 2)
                                         if (g.code.isNotBlank()) MonoLabel(g.code, 11, p.secondary)
+                                        if (allTerms) Label(g.term.ifBlank { "学期未标明" }, 11, p.secondary)
                                     }
                                     Box(Modifier.width(104.dp), contentAlignment = Alignment.CenterStart) {
                                         if (g.type.isNotBlank()) Tag(g.type, active = false)
@@ -1939,6 +1966,7 @@ internal fun GradesView(data: List<AcademicGrade>?) {
                                 ) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Label(g.name, 14, p.text, FontWeight.SemiBold, lines = 2)
+                                        if (allTerms) Label(g.term.ifBlank { "学期未标明" }, 11, p.secondary)
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -38,7 +38,32 @@ interface CampusProvider {
     }
 }
 
-class CampusUnavailable(message: String) : IOException(message)
+class CampusUnavailable @JvmOverloads constructor(message: String, val httpStatus: Int? = null) : IOException(message)
+
+internal fun campusFailureMessage(e: Exception): String = when (e) {
+    is CampusUnavailable -> e.message ?: "学校服务暂不可用"
+    is one.buct.desktop.identity.SessionExpiredException -> "学校会话已失效，请重新登录"
+    is javax.net.ssl.SSLException -> "与该服务建立加密连接失败，请检查校园网络或打开学校入口"
+    is java.net.UnknownHostException -> "无法解析学校服务地址，请检查当前网络"
+    is java.net.SocketTimeoutException -> "学校服务响应超时，请稍后重试"
+    is java.net.ConnectException -> "无法连接学校服务，请检查网络或通过学校入口访问"
+    is org.json.JSONException -> "学校服务返回的数据格式已变化，当前无法读取"
+    else -> "操作未完成，请重试或通过学校入口查看"
+}
+
+internal fun schoolServiceEntry(module: CampusModule): Pair<String, String> = when (module) {
+    CampusModule.MAIL -> "打开学校邮箱" to "https://mail.buct.edu.cn/"
+    CampusModule.COURSES, CampusModule.TASKS -> "打开北化在线" to "https://course.buct.edu.cn/"
+    CampusModule.NOTICES -> "打开教务系统" to "https://jwglxt.buct.edu.cn/"
+    CampusModule.SPORTS, CampusModule.FITNESS -> "打开体育系统" to "https://tygl.buct.edu.cn/"
+    CampusModule.PRACTICE -> "打开实践教学" to "https://sjcx.buct.edu.cn/buct/"
+    CampusModule.SECOND_CLASS -> "打开第二课堂" to "https://sidportal.buct.edu.cn/login?service=https%3A%2F%2Fscs.buct.edu.cn%2FcommonLogin"
+    CampusModule.CARD -> "打开校园卡服务" to "https://ecard.buct.edu.cn/index"
+    CampusModule.ELECTRICITY -> "学校企业微信指引" to "https://cit.buct.edu.cn/2026/1118/c7949a224534/page.htm"
+    CampusModule.NETWORK_FEES -> "学校校园网指引" to "https://cit.buct.edu.cn/xyw/list.htm"
+    CampusModule.WEBVPN -> "打开学校 WebVPN" to WEBVPN_LOGIN_URL
+    CampusModule.LIBRARY, CampusModule.CALENDAR, CampusModule.NEWS -> "打开 i 北化" to "https://i.buct.edu.cn/"
+}
 
 /** Each instance belongs to one authenticated account. Only display data enters the cache. */
 class CampusRepository(private val cacheRoot: Path, private val accountKey: String, private val provider: CampusProvider) {
@@ -161,11 +186,7 @@ class CampusRepository(private val cacheRoot: Path, private val accountKey: Stri
         return synchronized(lock) {
             val previous = read(module, id)
             val fresh = try { rows(module, id) } catch (e: Exception) {
-                val notice = when (e) {
-                    is CampusUnavailable -> e.message ?: "服务暂不可用"
-                    else -> "同步失败，请检查网络与登录状态"
-                }
-                return@synchronized previous.copy(notice = notice)
+                return@synchronized previous.copy(notice = campusFailureMessage(e))
             }
             val captured = maxOf(previous.capturedAt, System.currentTimeMillis())
             val page = CampusPage(fresh, CampusOrigin.LIVE, captured)

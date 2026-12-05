@@ -283,6 +283,40 @@ class CampusRepositoryTest {
         }
     }
 
+    @Test fun callbackUpgradeOnlyNavigatesApprovedGetRequestsOverTls() {
+        val host = "i.buct.edu.cn"
+        var location = "http://$host/target"
+        val seen = mutableListOf<okhttp3.Request>()
+        val client = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            seen += req
+            okhttp3.Response.Builder().request(req).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(if (req.url.encodedPath == "/target") 200 else 302).message("fixture")
+                .header("Location", location).body("ok".toResponseBody()).build()
+        }.build()
+        val http = CampusTransport(client)
+        fun start() = http.openSession("https://$host/start", setOf(host), setOf(host))
+        assertEquals("/target", start().url.encodedPath)
+        assertTrue(seen.all { it.url.isHttps && it.url.port == 443 && it.method == "GET" })
+        for (bad in listOf("http://unrelated.invalid/target", "http://name@$host/target", "http://$host:8000/target")) {
+            seen.clear()
+            location = bad
+            org.junit.Assert.assertThrows(CampusUnavailable::class.java) { start() }
+            assertEquals(1, seen.size)
+        }
+        seen.clear()
+        org.junit.Assert.assertThrows(CampusUnavailable::class.java) {
+            http.openSession("http://$host/start", setOf(host), setOf(host))
+        }
+        assertTrue(seen.isEmpty())
+        location = "http://$host/target"
+        org.junit.Assert.assertThrows(CampusUnavailable::class.java) {
+            val request = okhttp3.Request.Builder().url("https://$host/start").post(okhttp3.FormBody.Builder().build()).build()
+            http.execute(request, setOf(host), authNavigation = true, upgradeRedirectHosts = setOf(host))
+        }
+        assertEquals(1, seen.size)
+    }
+
     @Test fun webVpnOfficialBrowserEntryAndSeparateDesktopSignInEvidence() {
         var hasTicket = true
         val jar = object : okhttp3.CookieJar {

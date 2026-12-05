@@ -62,6 +62,8 @@ import one.buct.desktop.campus.CampusRepository
 import one.buct.desktop.campus.CampusRow
 import one.buct.desktop.campus.CampusUnavailable
 import one.buct.desktop.campus.schoolHomeworkBrowserPage
+import one.buct.desktop.campus.campusFailureMessage
+import one.buct.desktop.campus.schoolServiceEntry
 import one.buct.desktop.campus.schoolInformationPage
 import java.awt.Desktop
 import java.awt.FileDialog
@@ -108,12 +110,6 @@ private fun pageSource(page: CampusPage?): String = when (page?.origin) {
     CampusOrigin.CACHED -> "本机缓存"
     CampusOrigin.NEVER -> "尚未同步"
     null -> "读取中"
-}
-
-private fun safeFailure(e: Exception) = when (e) {
-    is CampusUnavailable -> e.message ?: "服务暂不可用"
-    is one.buct.desktop.identity.SessionExpiredException -> "学校会话已失效，请重新登录"
-    else -> "操作失败，请检查网络、会话或本机文件权限"
 }
 
 private data class MailRowSummary(
@@ -204,16 +200,22 @@ private fun CampusPane(repo: CampusRepository, module: CampusModule) {
     var cardLogin by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<CampusRow?>(null) }
     var narrowReading by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(revision) {
         busy = true
         try {
-            page = withContext(Dispatchers.IO) { if (revision == 0) repo.load(module) else repo.refresh(module) }
+            if (revision == 0) page = withContext(Dispatchers.IO) { repo.load(module) }
+            if (page?.origin != CampusOrigin.DEMO) {
+                page = withContext(Dispatchers.IO) { repo.refresh(module) }
+            } else if (revision > 0) {
+                page = withContext(Dispatchers.IO) { repo.load(module) }
+            }
             error = ""
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = safeFailure(e)
+            error = campusFailureMessage(e)
         } finally {
             busy = false
         }
@@ -230,7 +232,7 @@ private fun CampusPane(repo: CampusRepository, module: CampusModule) {
     }
     val chosen = filtered.firstOrNull {
         it == selected || (!selected?.id.isNullOrBlank() && it.id == selected?.id)
-    } ?: filtered.firstOrNull()
+    } ?: if (mail) null else filtered.firstOrNull()
 
     LaunchedEffect(chosen) {
         if (chosen == null) narrowReading = false
@@ -259,8 +261,8 @@ private fun CampusPane(repo: CampusRepository, module: CampusModule) {
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             listOf(
-                false to "全部 (${rows.size})",
-                true to "未读 ($unreadCount)",
+                false to if (page?.origin == null || page?.origin == CampusOrigin.NEVER) "全部" else "全部 (${rows.size})",
+                true to if (page?.origin == null || page?.origin == CampusOrigin.NEVER) "未读" else "未读 ($unreadCount)",
             ).forEach { (unreadMode, caption) ->
                 val active = onlyUnread == unreadMode
                 Box(
@@ -545,6 +547,16 @@ private fun CampusPane(repo: CampusRepository, module: CampusModule) {
                 ) {
                     Box(Modifier.width(3.dp).height(15.dp).background(p.signal, RoundedCornerShape(2.dp)))
                     Label(notice, 12, p.text, lines = 3, modifier = Modifier.weight(1f))
+                    if (page?.origin != CampusOrigin.DEMO) {
+                        val (label, url) = schoolServiceEntry(module)
+                        Action(label, {
+                            scope.launch {
+                                try { withContext(Dispatchers.IO) { Desktop.getDesktop().browse(URI.create(url)) } }
+                                catch (e: CancellationException) { throw e }
+                                catch (e: Exception) { error = "无法打开系统浏览器，请检查默认浏览器设置" }
+                            }
+                        })
+                    }
                 }
                 Divider(color = p.border.copy(alpha = 0.7f))
             }
@@ -604,7 +616,8 @@ private fun CampusDetail(
         busy = true
         try {
             val loaded = withContext(Dispatchers.IO) {
-                if (revision > 0) repo.refreshDetail(module, targetId) else repo.loadDetail(module, targetId)
+                val cached = repo.loadDetail(module, targetId)
+                if (revision > 0 || cached.origin == CampusOrigin.NEVER) repo.refreshDetail(module, targetId) else cached
             }
             if (latestDetailId == targetId) {
                 loadedState = targetId to loaded
@@ -613,7 +626,7 @@ private fun CampusDetail(
             throw e
         } catch (e: Exception) {
             if (latestDetailId == targetId) {
-                feedback = safeFailure(e)
+                feedback = campusFailureMessage(e)
             }
         } finally {
             if (latestDetailId == targetId) {
@@ -859,7 +872,7 @@ private fun CampusDetail(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    feedback = safeFailure(e)
+                    feedback = campusFailureMessage(e)
                 } finally {
                     working = false
                 }
@@ -1007,7 +1020,7 @@ private fun DownloadPanel(repo: CampusRepository, module: CampusModule, detailId
                     if (!job.isActive) throw e
                     feedback = "已取消保存"
                 } catch (e: Exception) {
-                    feedback = safeFailure(e)
+                    feedback = campusFailureMessage(e)
                 } finally {
                     working = false
                     cancelling = false
@@ -1116,7 +1129,7 @@ private fun CardLogin(repo: CampusRepository, close: () -> Unit, authenticated: 
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
-                                notice = safeFailure(e)
+                                notice = campusFailureMessage(e)
                             } finally {
                                 secret.fill('\u0000')
                                 password = ""

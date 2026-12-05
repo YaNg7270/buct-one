@@ -167,6 +167,9 @@ class DesktopIdentity internal constructor(root: Path, private val base: OkHttpC
     fun grades(account: String, year: Int, semester: Int): List<AcademicGrade> =
         readFrom(account) { it.grades(year, semester) }
 
+    fun allGrades(account: String): List<AcademicGrade> = readFrom(account) { it.allGrades() }
+    fun officialGpa(account: String): Double? = readFrom(account) { it.officialGpa() }
+
     fun exams(account: String, year: Int, semester: Int): List<AcademicExam> =
         readFrom(account) { it.exams(year,semester) }
     fun emptyClassrooms(account: String, year: Int, semester: Int, week: Int, day: Int, period: Int, campusId: Int): List<DesktopRoom> =

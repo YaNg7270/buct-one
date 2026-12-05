@@ -2,10 +2,12 @@ package one.buct.desktop.campus
 
 import com.buct.one.data.source.scs.ScsParser
 import com.buct.one.data.source.sjcx.SjcxParser
+import com.buct.one.data.source.tygl.TyglParser
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import org.jsoup.Jsoup
 import java.security.KeyFactory
 import java.security.SecureRandom
 import java.security.interfaces.RSAPublicKey
@@ -30,14 +32,56 @@ internal fun secondClass(http: CampusTransport): List<CampusRow> {
     val granted = http.execute(request().url(login).build(), setOf(apiHost)).text
     val token = ScsParser.parseStringDataResponse(granted).takeIf(String::isNotBlank) ?: throw CampusUnavailable("第二课堂未授权")
     val req = request().url("$api/tStudent/getLoginStudentAllScore").header("App-Token", token).build()
-    val data = http.execute(req, setOf(apiHost)).text
-    JSONObject(data).getJSONArray("data")
+    return secondClassScores(http.execute(req, setOf(apiHost)).text)
+}
+
+internal fun secondClassScores(data: String): List<CampusRow> {
+    val years = JSONObject(data).optJSONArray("data") ?: throw CampusUnavailable("第二课堂未返回学年成绩列表")
+    for (i in 0 until years.length()) {
+        val terms = years.optJSONObject(i)?.optJSONArray("terms") ?: throw CampusUnavailable("第二课堂学年缺少学期成绩")
+        for (j in 0 until terms.length()) {
+            val term = terms.optJSONObject(j)
+            if (term == null || listOf("id", "mc", "totalScore", "studentScore").none { !term.isNull(it) }) {
+                throw CampusUnavailable("第二课堂学期成绩格式无法识别")
+            }
+        }
+    }
     return ScsParser.parseAllTermsScores(data).map { term ->
         val fields = listOf("总评" to term.totalScore, "德" to term.moral, "智" to term.academic,
             "体" to term.physical, "美" to term.aesthetics, "劳" to term.labor)
-        CampusRow("${term.yearName} ${term.termName}".trim(), fields.mapNotNull { (label, value) -> value?.let { "$label $it" } }.joinToString(" · "))
+        val scores = fields.mapNotNull { (label, value) -> value?.let { "$label $it" } }
+        CampusRow("${term.yearName} ${term.termName}".trim().ifBlank { "学期成绩" }, scores.joinToString(" · ").ifBlank { "学校尚未公布该学期分数" })
     }
 }
+
+internal fun sportRows(module: CampusModule, html: String): List<CampusRow> {
+    if (!TyglParser.isAuthenticatedPage(html)) throw CampusUnavailable("体育系统没有返回已登录的成绩页面")
+    val doc = Jsoup.parse(html)
+    if (module == CampusModule.SPORTS) {
+        val table = doc.selectFirst("table#searchtermresults") ?: throw CampusUnavailable("未识别体育成绩表")
+        val scores = TyglParser.parsePeScorePage(html)
+        if (scores.isEmpty()) {
+            val hasRows = table.select("tr").any { row ->
+                val cells = row.select("td")
+                cells.isNotEmpty() && cells.first()?.text() != "学年" && row.text().isNotBlank()
+            }
+            val emptyText = table.select("td").any { it.text().trim() in sportEmptyText }
+            val hasHeader = table.select("tr").any { it.text().contains("学年") && it.text().contains("学期") && it.text().contains("课程") }
+            if (!emptyText && (hasRows || !hasHeader)) throw CampusUnavailable("学校体育成绩表没有返回可识别的课程或空表")
+        }
+        return scores.map { CampusRow(it.courseName, listOf(it.academicYear, it.term, it.actualScore, it.termScore, it.statusMessage).filter(String::isNotBlank).joinToString(" · ")) }
+    }
+    val record = TyglParser.parseFitnessPage(html).second
+    if (record == null) {
+        val explicitlyEmpty = doc.select("#mainContent, table.table_bg td").any { it.ownText().trim() in sportEmptyText || it.text().trim() in sportEmptyText }
+        if (!explicitlyEmpty) throw CampusUnavailable("学校体测页面没有返回可识别的测评或无记录说明")
+        return emptyList()
+    }
+    return listOf(CampusRow(record.yearLabel.ifBlank { "体测总评" }, listOf(record.totalScoreText, record.level).filter(String::isNotBlank).joinToString(" · "))) +
+        record.items.map { CampusRow(it.name, listOf(it.rawResult, it.scoreText, it.level).filter(String::isNotBlank).joinToString(" · ")) }
+}
+
+private val sportEmptyText = setOf("暂无", "暂无数据", "暂无成绩", "暂无记录", "无成绩记录", "暂无体育成绩", "暂无体测成绩")
 
 /** The platform issues a per-login RSA key after CAS. Only the fixed self-service read queries below are exposed. */
 internal fun practice(http: CampusTransport): List<CampusRow> {
@@ -72,14 +116,32 @@ internal fun practice(http: CampusTransport): List<CampusRow> {
         val raw = http.execute(request, hosts).text
         val json = JSONObject(raw)
         if (json.optInt("code") != 200) throw CampusUnavailable("实践教学服务未授权或未返回数据")
-        if (!setup) json.getJSONObject("data").getJSONArray("list")
         return raw
     }
     read("/config/sys/menu/listStuMenuByProduct?menuId=9900", setup = true)
-    val reports = SjcxParser.parseExperimentReports(read("/fteach/teach/report/listStuReportPage"))
-    val schedule = SjcxParser.parseExperimentSchedules(read("/fteach/teach/timeTable/listStuTimePage"))
-    val scores = SjcxParser.parseExperimentScores(read("/fteach/teach/score/listStuScorePage"))
-    return reports.map { CampusRow(it.expName, "实验报告 · ${it.courseName} · ${it.stateLabel}") } +
-        schedule.map { CampusRow(it.expName, "实验课表 · ${it.weekDayLabel} ${it.jcText} · ${it.roomName}") } +
-        scores.map { CampusRow(it.expName, "实验成绩 · ${it.courseName} · ${it.totalScore}") }
+    val reports = practiceRows(read("/fteach/teach/report/listStuReportPage"), "实验报告", nested = true) { raw ->
+        SjcxParser.parseExperimentReports(raw).map { CampusRow(it.expName, "实验报告 · ${it.courseName} · ${it.stateLabel}") }
+    }
+    val schedule = practiceRows(read("/fteach/teach/timeTable/listStuTimePage"), "实验课表", nested = false) { raw ->
+        SjcxParser.parseExperimentSchedules(raw).map { CampusRow(it.expName.ifBlank { it.courseName }, "实验课表 · ${it.weekDayLabel} ${it.jcText} · ${it.roomName}") }
+    }
+    val scores = practiceRows(read("/fteach/teach/score/listStuScorePage"), "实验成绩", nested = true) { raw ->
+        SjcxParser.parseExperimentScores(raw).map { CampusRow(it.expName, "实验成绩 · ${it.courseName} · ${it.totalScore.ifBlank { "暂未公布" }}") }
+    }
+    return reports + schedule + scores
+}
+
+internal fun practiceRows(raw: String, label: String, nested: Boolean, parse: (String) -> List<CampusRow>): List<CampusRow> {
+    val data = JSONObject(raw).optJSONObject("data") ?: throw CampusUnavailable("${label}未返回分页数据")
+    val list = data.optJSONArray("list") ?: throw CampusUnavailable("${label}未返回明细数组")
+    // The report and score APIs count courses, which may each have zero experiments.
+    var records = 0
+    for (i in 0 until list.length()) {
+        val item = list.optJSONObject(i) ?: throw CampusUnavailable("${label}的明细格式不完整")
+        records += if (nested) item.optJSONArray("course_exp")?.length() ?: throw CampusUnavailable("${label}缺少课程实验明细") else 1
+    }
+    val rows = parse(raw)
+    verifyFirstPage(data, "list", "total", list.length(), label)
+    if (records > 0 && rows.isEmpty()) throw CampusUnavailable("${label}有记录但无法解析，请在学校实践教学平台查看")
+    return rows
 }

@@ -4,7 +4,6 @@ import com.buct.one.data.source.jwnotice.JwNoticeParser
 import com.buct.one.data.source.mail.MailParser
 import com.buct.one.data.source.portal.PortalParser
 import com.buct.one.data.source.theol.TheolParser
-import com.buct.one.data.source.tygl.TyglParser
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -22,6 +21,12 @@ import java.time.ZoneId
 import java.util.HexFormat
 
 private const val TASK_ORIGIN = "https://course.buct.edu.cn"
+private const val THEOL_WELCOME = "$TASK_ORIGIN/meol/welcomepage/student/index.jsp"
+private const val THEOL_SSO = "$TASK_ORIGIN/meol/homepage/common/sso_login.jsp"
+private const val THEOL_REMINDER = "$TASK_ORIGIN/meol/welcomepage/student/interaction_reminder_v8.jsp"
+private const val CAMPUS_BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+private const val MAIL_HOST = "mailh.qiye.163.com"
+private const val MAIL_BRIDGE = "https://mailuser.buct.edu.cn/buct/api/login"
 private const val TASK_HOME = "/meol/jpk/course/layout/newpage/index.jsp"
 private const val TASK_VIEW = "/meol/common/hw/student/hwtask.view.jsp"
 private val taskGroup = Regex("(homework|test)-([1-9][0-9]{0,18})")
@@ -46,6 +51,8 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
     private val card = CardActivity(client)
     private val network = CampusTransport(client.newBuilder().cookieJar(okhttp3.CookieJar.NO_COOKIES).build())
     private val courseLock = Any()
+    private val mailLock = Any()
+    private var activeMailSid: String? = null
     override fun loginCard(account: String, password: CharArray) = card.login(account, password)
     override fun list(module: CampusModule): List<CampusRow> = when (module) {
         CampusModule.COURSES, CampusModule.TASKS -> synchronized(courseLock) { courses(module) }
@@ -71,52 +78,93 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
     }
 
     private fun courses(module: CampusModule): List<CampusRow> {
-        http.openSession("https://$COURSE/meol/homepage/common/sso_login.jsp", setOf(COURSE))
-        val tasks = module == CampusModule.TASKS
-        val path = if (tasks) "interaction_reminder_v8.jsp" else "course_list.jsp"
-        val page = http.get("https://$COURSE/meol/welcomepage/student/$path", setOf(COURSE))
-        if (TheolParser.isPermissionDeniedOrExpired(page.text)) expired()
-        val rows = if (tasks) {
-            val (homework, tests) = TheolParser.parsePendingCourses(page.text)
-            (homework + tests).filter { it.lid.matches(Regex("[1-9][0-9]{0,18}")) }.map {
-                CampusRow(it.courseName, if (it.type == "homework") "有待提交作业" else "有待完成测验", id = "${it.type}-${it.lid}",
-                    officialUrl = "https://$COURSE/meol/jpk/course/layout/newpage/index.jsp?courseId=${it.lid}")
+        openCourseSession()
+        if (module == CampusModule.COURSES) {
+            var confirmedEmpty = false
+            for (path in listOf("/meol/welcomepage/student/course_list.jsp", "/meol/lesson/blen.student.lesson.list.jsp", "/meol/homepage/student/index.jsp")) {
+                val page = try {
+                    coursePage("$TASK_ORIGIN$path", THEOL_WELCOME)
+                } catch (e: CampusUnavailable) {
+                    if (e.httpStatus == 404 || e.httpStatus == 410) continue
+                    throw e
+                }
+                val courses = TheolParser.parseCatalogCourses(page.text, page.url.toString())
+                    .filter { taskNumber.matches(it.lid) }.map { CampusRow(it.courseName, "在线课程", it.lid) }
+                if (courses.isNotEmpty()) return courses
+                val text = Jsoup.parse(page.text).text()
+                if (COURSE_EMPTY.any(text::contains)) confirmedEmpty = true
             }
-        } else {
-            TheolParser.parseCatalogCourses(page.text, page.url.toString()).map { CampusRow(it.courseName, "在线课程", it.lid) }
+            if (confirmedEmpty) return emptyList()
+            throw CampusUnavailable("未识别学校课程目录，保留上次数据")
         }
-        if (rows.isEmpty()) requireKnownEmpty(page.text, if (tasks) TASK_EMPTY else COURSE_EMPTY)
+        val page = coursePage(THEOL_REMINDER, THEOL_WELCOME)
+        val (homework, tests) = TheolParser.parsePendingCourses(page.text)
+        val rows = (homework + tests).filter { taskNumber.matches(it.lid) }.map {
+            CampusRow(it.courseName, if (it.type == "homework") "有待提交作业" else "有待完成测验", id = "${it.type}-${it.lid}",
+                officialUrl = "$TASK_ORIGIN$TASK_HOME?courseId=${it.lid}")
+        }
+        if (rows.isEmpty()) requireEmptyReminder(page.text)
         return rows
+    }
+
+    private fun coursePage(url: String, referer: String): CampusResponse {
+        val request = Request.Builder().url(url).header("User-Agent", CAMPUS_BROWSER_UA).header("Referer", referer).build()
+        val page = http.execute(request, setOf(COURSE))
+        if (TheolParser.isPermissionDeniedOrExpired(page.text)) expired()
+        return page
+    }
+
+    private fun openCourseSession() {
+        val landing = http.openSession(THEOL_SSO, setOf(COURSE, "portal.buct.edu.cn"), allowedPath = { url ->
+            when (url.host) {
+                COURSE -> url.encodedPath in setOf("/meol/homepage/common/sso_login.jsp", "/meol/welcomepage/student/index.jsp", "/meol/homepage/student/index.jsp", "/meol/personal.do")
+                "portal.buct.edu.cn", CAS_HOST -> url.encodedPath in setOf("/login", "/cas/login")
+                else -> false
+            }
+        })
+        if (landing.url.host != COURSE) expired()
     }
 
     private fun taskDetail(key: String): List<CampusRow> {
         val match = taskGroup.matchEntire(key) ?: throw CampusUnavailable("无效的课程标识")
         val (kind, id) = match.destructured
-        val hosts = setOf(COURSE)
         val home = "https://$COURSE/meol/jpk/course/layout/newpage/index.jsp?courseId=$id"
-        http.openSession("https://$COURSE/meol/homepage/common/sso_login.jsp", hosts)
-        if (kind == "homework") {
-            val reminder = http.get("https://$COURSE/meol/welcomepage/student/interaction_reminder_v8.jsp", hosts)
-            if (TheolParser.isPermissionDeniedOrExpired(reminder.text)) expired()
-            if (TheolParser.parsePendingCourses(reminder.text).first.none { it.lid == id }) {
-                return listOf(CampusRow("打开学校课程首页", "当前账号的学校待办清单未列出该课程的作业", id = key, officialUrl = home))
-            }
+        openCourseSession()
+        val reminder = coursePage(THEOL_REMINDER, THEOL_WELCOME)
+        val pending = TheolParser.parsePendingCourses(reminder.text)
+        if (pending.first.isEmpty() && pending.second.isEmpty()) requireEmptyReminder(reminder.text)
+        val matching = if (kind == "homework") pending.first else pending.second
+        if (matching.none { it.lid == id }) {
+            return listOf(CampusRow("打开学校课程首页", "当前账号的学校待办清单未列出该项任务", id = key, officialUrl = home))
         }
-        val course = http.get(home, hosts)
-        if (TheolParser.isPermissionDeniedOrExpired(course.text)) expired()
+        val course = coursePage(home, THEOL_WELCOME)
         if (kind == "test") {
-            val page = http.get(TheolParser.buildTestListUrl(id), hosts)
-            if (TheolParser.isPermissionDeniedOrExpired(page.text)) expired()
+            val page = coursePage(TheolParser.buildTestListUrl(id), home)
             val items = TheolParser.parseTestList(page.text, id, "")
             if (items.isEmpty()) requireKnownEmpty(page.text, TASK_EMPTY + "暂无测验")
             return items.map { CampusRow(it.title, listOf(it.status, it.endTime).filter(String::isNotBlank).joinToString(" · "), officialUrl = home) }
         }
-        val target = "https://$COURSE/meol/common/hw/student/hwtask.jsp?tagbug=client&strStyle=new03"
-        val page = http.execute(Request.Builder().url(target).header("Referer", home).build(), hosts)
-        if (TheolParser.isPermissionDeniedOrExpired(page.text)) expired()
-        val doc = Jsoup.parse(page.text, page.url.toString())
+        val homeworkPath = "/meol/common/hw/student/"
+        val columns = Jsoup.parse(course.text).select("a[href], frame[src], iframe[src]").asSequence()
+            .mapNotNull { course.url.resolve(it.attr(if (it.hasAttr("href")) "href" else "src")) }
+            .filter { url -> courseLink(url, id) && url.fragment == null &&
+                url.encodedPath in setOf("${homeworkPath}hwtask.jsp", "${homeworkPath}hwtask_blended.jsp") &&
+                url.queryParameterNames.all { it in setOf("lid", "courseId", "tagbug", "strStyle") } }
+            .distinct().take(3).toList()
+        val fallback = "$TASK_ORIGIN${homeworkPath}hwtask.jsp?tagbug=client&strStyle=new03".toHttpUrl()
+        for (column in (columns + fallback).distinct()) {
+            val page = coursePage(column.toString(), home)
+            val rows = homeworkRows(page, id, key, home)
+            if (rows.isNotEmpty()) return rows
+            if ((TASK_EMPTY + "暂无数据").any(Jsoup.parse(page.text).text()::contains)) return emptyList()
+        }
+        throw CampusUnavailable("学校未返回可识别的作业列表，保留上次数据")
+    }
+
+    private fun homeworkRows(page: CampusResponse, id: String, key: String, home: String): List<CampusRow> {
+        val target = page.url.toString()
+        val doc = Jsoup.parse(page.text, target)
         val items = TheolParser.parseHomeworkPage(doc, target, id, "", System.currentTimeMillis())
-        if (items.isEmpty()) requireKnownEmpty(page.text, TASK_EMPTY + "暂无数据")
         // The Android parser can synthesize a detail URL or upgrade HTTP. Only use links present on the HTTPS page.
         val listUri = java.net.URI.create(target)
         val listed = doc.select("table.valuelist a[href]:not([disabled])").asSequence()
@@ -143,32 +191,37 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
         require(trail.size in 1..9 && trail.drop(1).all { it.matches(Regex("[0-9a-f]{32}")) } && trail.distinct().size == trail.size)
         val id = trail.first()
         require(id.matches(Regex("[1-9][0-9]{0,18}")))
-        http.openSession("https://$COURSE/meol/homepage/common/sso_login.jsp", setOf(COURSE))
-        val page = http.get("https://$COURSE/meol/jpk/course/layout/newpage/index.jsp?courseId=$id", setOf(COURSE))
-        if (TheolParser.isPermissionDeniedOrExpired(page.text)) expired()
+        openCourseSession()
+        val page = coursePage("$TASK_ORIGIN$TASK_HOME?courseId=$id", THEOL_WELCOME)
         val doc = Jsoup.parse(page.text, page.url.toString())
         val units = TheolParser.parseCourseUnits(page.text, page.url.toString()).map { CourseItem(CampusRow(it.title, "课程单元")) }
         val entries = TheolParser.discoverResourceEntryUrls(doc, page.url.toString()).mapNotNull {
             runCatching { it.toHttpUrl() }.getOrNull()
-        }.filter { validResourcePage(it, id) }.distinct().take(3)
+        }.filter { validResourcePage(it, id) }.distinct().take(3).ifEmpty {
+            listOf("$TASK_ORIGIN/meol/common/script/listview.jsp?groupid=4&lid=$id&folderid=0".toHttpUrl())
+        }
         var parent = id
-        var items = entries.flatMap { listResources(it, id, parent) }.distinctBy { it.link }
+        var items = entries.flatMap { listResources(it, id, parent, page.url) }.distinctBy { it.link }
         if (trail.size == 1) {
             if (units.isEmpty() && items.isEmpty() && doc.selectFirst("#menu") == null) throw CampusUnavailable("未识别这门课程的教学栏目")
             return units + items
         }
         for (token in trail.drop(1)) {
             parent += ":$token"
-            val folder = items.firstOrNull { it.row.id == parent }?.link ?: throw CampusUnavailable("目录已变更，或不在当前课程授权范围内")
-            items = listResources(folder, id, parent)
+            val folder = items.firstOrNull { it.row.id == parent } ?: throw CampusUnavailable("目录已变更，或不在当前课程授权范围内")
+            items = listResources(checkNotNull(folder.link), id, parent, checkNotNull(folder.referer))
         }
         return items
     }
 
-    private fun listResources(entry: HttpUrl, course: String, parent: String): List<CourseItem> {
-        val page = resourcePage(entry, course)
+    private fun listResources(entry: HttpUrl, course: String, parent: String, referer: HttpUrl): List<CourseItem> {
+        val page = resourcePage(entry, course, referer)
         val trail = parent.split(':')
-        return TheolParser.parseResourceList(page.text, page.url.toString(), course, "").items.mapNotNull { item ->
+        val parsed = TheolParser.parseResourceList(page.text, page.url.toString(), course, "")
+        if (parsed.items.isEmpty() && Jsoup.parse(page.text).selectFirst("table.valuelist") == null) {
+            requireKnownEmpty(page.text, listOf("暂无资料", "暂无资源", "暂无数据"))
+        }
+        return parsed.items.mapNotNull { item ->
             val link = runCatching { item.url.toHttpUrl() }.getOrNull() ?: return@mapNotNull null
             if (item.isFolder && !validResourcePage(link, course)) return@mapNotNull null
             if (!item.isFolder && !validCourseFile(link, course)) return@mapNotNull null
@@ -197,46 +250,68 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
         }
     }
 
-    private fun resourcePage(entry: HttpUrl, course: String): CampusResponse {
+    private fun resourcePage(entry: HttpUrl, course: String, referer: HttpUrl): CampusResponse {
         var next = entry
+        var previous = referer
         repeat(5) {
-            val result = http.execute(Request.Builder().url(next).build(), setOf(COURSE),
+            val result = http.execute(Request.Builder().url(next).header("User-Agent", CAMPUS_BROWSER_UA)
+                .header("Referer", previous.toString()).build(), setOf(COURSE),
                 authNavigation = true, htmlRedirects = false, allowedPath = { validResourcePage(it, course) })
             if (TheolParser.isPermissionDeniedOrExpired(result.text)) expired()
             val redirect = TheolParser.extractResourceRedirectUrl(Jsoup.parse(result.text, result.url.toString()), result.url.toString())
                 ?.let { runCatching { it.toHttpUrl() }.getOrNull() }?.takeIf { validResourcePage(it, course) }
             if (redirect == null || redirect == next) return result
+            previous = result.url
             next = redirect
         }
         throw CampusUnavailable("课程资源页面跳转次数过多")
     }
 
-    private fun mailSid(): String {
-        val service = "https://mailuser.buct.edu.cn/buct/api/login"
-        val mailHost = "mailh.qiye.163.com"
-        val bridge = http.openSession(http.cas(service), setOf("mailuser.buct.edu.cn", mailHost)) {
-            it.host == mailHost && !it.queryParameter("sid").isNullOrBlank()
+    private fun mailSid(): String = synchronized(mailLock) {
+        activeMailSid?.let { return@synchronized it }
+        val hosts = setOf("mailuser.buct.edu.cn", "entryhz.qiye.163.com", MAIL_HOST)
+        val bridge = http.openSession(http.cas(MAIL_BRIDGE), hosts, allowedPath = { url ->
+            when (url.host) {
+                CAS_HOST -> url.encodedPath in setOf("/login", "/cas/login")
+                "mailuser.buct.edu.cn" -> url.encodedPath == "/buct/api/login"
+                "entryhz.qiye.163.com" -> url.encodedPath in setOf("/domain/oa/Entry", "/entry/door")
+                MAIL_HOST -> url.encodedPath in setOf("/static/sirius-web/jump/index.html", "/js6/main.jsp") &&
+                    url.queryParameterValues("sid").singleOrNull()?.isNotBlank() == true
+                else -> false
+            }
+        }) {
+            it.host == MAIL_HOST
         }
-        return bridge.url.queryParameter("sid")?.takeIf { bridge.url.host == mailHost && it.isNotBlank() } ?: expired()
+        val sid = bridge.url.queryParameter("sid")?.takeIf { bridge.url.host == MAIL_HOST && it.isNotBlank() } ?: expired()
+        activeMailSid = sid
+        sid
     }
 
     private fun mailRpc(operation: String, payload: JSONObject): String {
-        val mailHost = "mailh.qiye.163.com"
-        val sid = mailSid()
-        val uri = "https://$mailHost/js6/s".toHttpUrl().newBuilder()
-            .addQueryParameter("_host", mailHost).addQueryParameter("func", operation).addQueryParameter("sid", sid)
-            .addQueryParameter("p", "web").addQueryParameter("_appName", "sirius-web").addQueryParameter("_version", "1.67.0")
-        if (operation == "mbox:readMessage") uri.addQueryParameter("l", "read").addQueryParameter("supportTNEF", "true")
-        val req = Request.Builder().url(uri.build()).header("Origin", "https://$mailHost")
-            .header("Referer", "https://$mailHost/static/sirius-web/").header("Accept", "application/json")
-            .post(payload.toString().toRequestBody(JSON_TYPE)).build()
-        val raw = http.execute(req, setOf(mailHost)).text
-        val (ok, code) = MailParser.checkRpcCode(raw)
-        if (!ok) {
-            if (MailParser.isSessionErrorCode(code)) expired()
-            throw CampusUnavailable("校园邮箱未能返回所请求的数据")
+        val reading = operation == "mbox:listMessages" || operation == "mbox:readMessage"
+        repeat(if (reading) 2 else 1) {
+            val sid = mailSid()
+            val uri = "https://$MAIL_HOST/js6/s".toHttpUrl().newBuilder()
+                .addQueryParameter("_host", MAIL_HOST).addQueryParameter("func", operation).addQueryParameter("sid", sid)
+                .addQueryParameter("p", "web").addQueryParameter("_appName", "sirius-web").addQueryParameter("_version", "1.67.0")
+            if (operation == "mbox:readMessage") uri.addQueryParameter("l", "read").addQueryParameter("uid", "").addQueryParameter("supportTNEF", "true")
+            val req = Request.Builder().url(uri.build()).header("Origin", "https://$MAIL_HOST")
+                .header("Referer", "https://$MAIL_HOST/static/sirius-web/").header("Accept", "application/json")
+                .header("User-Agent", CAMPUS_BROWSER_UA).header("Lingxi-Language", "zh")
+                .post(payload.toString().toRequestBody(JSON_TYPE)).build()
+            val raw = try {
+                http.execute(req, setOf(MAIL_HOST)).text.trimStart('\uFEFF')
+            } catch (error: java.io.IOException) {
+                synchronized(mailLock) { if (activeMailSid == sid) activeMailSid = null }
+                if (reading && error is CampusUnavailable && error.httpStatus == 401) return@repeat
+                throw error
+            }
+            val (ok, code) = MailParser.checkRpcCode(raw)
+            if (ok) return raw
+            if (!MailParser.isSessionErrorCode(code)) throw CampusUnavailable("校园邮箱未能返回所请求的数据")
+            synchronized(mailLock) { if (activeMailSid == sid) activeMailSid = null }
         }
-        return raw
+        expired()
     }
 
     private fun inbox(): List<CampusRow> {
@@ -244,10 +319,10 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
             .put("order", "date").put("desc", true).put("returnTotal", true).put("returnTid", true)
             .put("returnTag", true).put("returnAttachments", true).put("skipLockedFolders", false).put("filter", JSONObject())
         val raw = mailRpc("mbox:listMessages", payload)
-        val count = JSONObject(raw).getJSONArray("var").length()
-        val messages = MailParser.parseMessageList(raw).messages
-        require(count == 0 || messages.isNotEmpty())
-        return messages.map {
+        val count = JSONObject(raw).optJSONArray("var")?.length() ?: throw CampusUnavailable("校园邮箱未返回收件箱列表")
+        val page = MailParser.parseMessageList(raw)
+        if (page.messages.size != count || (count == 0 && page.total > 0)) throw CampusUnavailable("校园邮箱列表不完整，保留上次数据")
+        return page.messages.map {
             CampusRow(it.subject, listOf(if (it.isRead) "已读" else "未读", it.fromName, it.sentDate).filter(String::isNotBlank).joinToString(" · "), it.id)
         }
     }
@@ -270,46 +345,63 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
     }
 
     override fun attachment(id: String, part: String, output: OutputStream, progress: (Long, Long?) -> Unit) {
-        val url = "https://mailh.qiye.163.com/js6/s".toHttpUrl().newBuilder()
-            .addQueryParameter("_host", "mailh.qiye.163.com").addQueryParameter("func", "mbox:getMessageData")
+        val url = "https://$MAIL_HOST/js6/s".toHttpUrl().newBuilder()
+            .addQueryParameter("_host", MAIL_HOST).addQueryParameter("func", "mbox:getMessageData")
             .addQueryParameter("sid", mailSid()).addQueryParameter("mode", "download").addQueryParameter("part", part)
-            .addQueryParameter("mid", id).addQueryParameter("_appName", "sirius-web").addQueryParameter("trigger_type", "user_click").build()
+            .addQueryParameter("mid", id).addQueryParameter("email", "").addQueryParameter("_appName", "sirius-web").addQueryParameter("trigger_type", "user_click").build()
         http.downloadMail(url, output, progress)
     }
 
     private fun notices(): List<CampusRow> {
         val base = "https://jwglxt.buct.edu.cn"
         val hosts = setOf("jwglxt.buct.edu.cn")
-        http.openSession(http.cas("$base/sso/jziotlogin"), hosts)
+        http.openSession(http.cas("$base/sso/jziotlogin"), hosts + "portal.buct.edu.cn", upgradeRedirectHosts = hosts)
         val form = FormBody.Builder().add("flag", "1").add("queryModel.showCount", "30").add("queryModel.currentPage", "1")
             .add("queryModel.sortName", "cjsj").add("queryModel.sortOrder", "desc").add("time", "0").build()
         val req = Request.Builder().url("$base/jwglxt/xtgl/index_cxDbsy.html?doType=query")
             .header("Referer", "$base/jwglxt/xtgl/index_initMenu.html").header("Origin", base)
+            .header("Accept", "application/json, text/javascript, */*; q=0.01")
             .header("X-Requested-With", "XMLHttpRequest").post(form).build()
         val raw = http.execute(req, hosts).text
-        val count = JSONObject(raw).getJSONArray("items").length()
+        val response = JSONObject(raw)
         val reminders = JwNoticeParser.parseRemindersPage(raw).second
-        require(count == 0 || reminders.isNotEmpty())
+        verifyFirstPage(response, "items", if (response.has("totalResult")) "totalResult" else "totalCount", reminders.size, "教务提醒")
         return reminders.map { CampusRow(it.title, listOf(it.createdAt, Jsoup.parse(it.content).text()).filter(String::isNotBlank).joinToString(" · ")) }
     }
 
     private fun portal(module: CampusModule): List<CampusRow> {
         val base = "https://i.buct.edu.cn"
         val hosts = setOf("i.buct.edu.cn")
-        http.openSession("$base/", hosts)
+        openInformationPortal(http)
+        fun query(path: String): String {
+            val request = Request.Builder().url(base + path)
+                .header("Accept", "application/json, text/javascript, */*; q=0.01")
+                .header("Referer", "$base/_s2/students_sy/main.psp")
+                .header("X-Requested-With", "XMLHttpRequest").build()
+            return http.execute(request, hosts).text
+        }
         if (module == CampusModule.LIBRARY) {
-            val raw = http.get("$base/_web/fusionportal/getYktOrBook.jsp?page=1&rows=50&type=book&_p=$PORTAL_CTX", hosts).text
+            val raw = query("/_web/fusionportal/getYktOrBook.jsp?page=1&rows=50&type=book&_p=$PORTAL_CTX")
             val data = JSONObject(raw).getJSONObject("data")
-            val count = data.optJSONArray("list")?.length() ?: data.getInt("count").also { require(it == 0) }
             val books = PortalParser.parseBorrowedBooks(raw).books
-            require(count == 0 || books.isNotEmpty())
+            verifyFirstPage(data, "list", "count", books.size, "在借图书")
             return books.map { CampusRow(it.title, "借阅 ${it.borrowDate} · 到期 ${it.dueDate}") }
         }
         val date = LocalDate.now(ZoneId.of("Asia/Shanghai"))
-        val raw = http.get("$base/_web/fusionportal/getJxz.jsp?currentDate=$date&_p=$PORTAL_CTX", hosts).text
-        val count = JSONObject(raw).getJSONObject("data").getJSONArray("retStr").length()
+        val raw = query("/_web/fusionportal/getJxz.jsp?currentDate=$date&_p=$PORTAL_CTX")
         val calendar = PortalParser.parseJxzResponse(raw)
-        require(count == 0 || calendar.terms.isNotEmpty())
+        if (calendar.terms.isEmpty()) {
+            val data = JSONObject(raw).getJSONObject("data")
+            val terms = data.optJSONArray("retStr")
+            if ((terms == null && data.has("retStr") && !data.isNull("retStr")) || (terms != null && terms.length() > 0)) {
+                throw CampusUnavailable("教学日历返回了无法识别的学期表")
+            }
+            val start = runCatching { LocalDate.parse(calendar.beginDate) }.getOrNull()
+            val end = runCatching { LocalDate.parse(calendar.endDate) }.getOrNull()
+            if (start == null || end == null || end.isBefore(start)) throw CampusUnavailable("学校教学日历没有返回可确认的学期或起止日期")
+            return listOf(CampusRow("学校返回的教学周期", "$start — $end" +
+                if (calendar.currentTeachingWeek > 0) " · 第 ${calendar.currentTeachingWeek} 周" else ""))
+        }
         return calendar.terms.map { CampusRow("${it.academicYear} 学年 · 第 ${it.semester} 学期",
             "${it.beginDate} — ${it.endDate}" + if (it.isCurrent && calendar.currentTeachingWeek > 0) " · 第 ${calendar.currentTeachingWeek} 周" else "") }
     }
@@ -317,27 +409,22 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
     private fun sports(module: CampusModule): List<CampusRow> {
         val host = "tygl.buct.edu.cn"
         val hosts = setOf(host)
-        http.openSession("https://$host/", hosts)
+        http.openSession("https://$host/", hosts + "portal.buct.edu.cn", upgradeRedirectHosts = hosts)
         val pe = module == CampusModule.SPORTS
         val title = if (pe) "stu_pe_score" else "stu_ht_score"
-        val html = http.get("https://$host/main.php?module=stu&title=$title", hosts).text
-        if (!TyglParser.isAuthenticatedPage(html)) expired()
-        if (pe) {
-            if (Jsoup.parse(html).selectFirst("table#searchtermresults") == null) throw CampusUnavailable("未识别体育成绩表")
-            return TyglParser.parsePeScorePage(html).map {
-                CampusRow(it.courseName, listOf(it.academicYear, it.term, it.actualScore, it.termScore, it.statusMessage).filter(String::isNotBlank).joinToString(" · "))
-            }
-        }
-        val report = TyglParser.parseFitnessPage(html).second ?: run { requireKnownEmpty(html, listOf("暂无", "暂无数据")); return emptyList() }
-        return listOf(CampusRow(report.yearLabel.ifBlank { "体测总评" }, listOf(report.totalScoreText, report.level).filter(String::isNotBlank).joinToString(" · "))) +
-            report.items.map { CampusRow(it.name, listOf(it.rawResult, it.scoreText, it.level).filter(String::isNotBlank).joinToString(" · ")) }
+        val page = Request.Builder().url("https://$host/main.php?module=stu&title=$title")
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Referer", "https://$host/main.php").build()
+        val html = http.execute(page, hosts).text
+        return sportRows(module, html)
     }
 
     companion object {
         internal val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val COURSE = "course.buct.edu.cn"
         private const val PORTAL_CTX = "YXM9MiZ0PTYmZD0xMTYmcD0xJmY9MzAmbT1OJg__"
-        private val TASK_EMPTY = listOf("暂无待办", "暂无待提交", "没有待提交", "暂无待完成", "没有待完成", "暂无作业", "0门课程", "0 门课程")
+        private val TASK_EMPTY = listOf("暂无待办", "暂无待提交", "没有待提交", "暂无待完成", "没有待完成", "暂无作业")
+        private val TASK_COURSE_COUNT = Regex("""([0-9]+)\s*门课程""")
         private val COURSE_EMPTY = listOf("暂无课程", "没有课程", "无课程", "暂无数据")
         private val RESOURCE_PATHS = setOf("/meol/common/script/listview.jsp", "/meol/common/script/courseresource.jsp",
             "/meol/jpk/course/course_column_preview_transfer.jsp", "/meol/jpk/course/colurlstuview.do")
@@ -361,6 +448,15 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
             return if (leaf.isBlank() || reserved.matches(leaf.substringBefore('.'))) "attachment.bin" else leaf
         }
         private fun expired(): Nothing = throw CampusUnavailable("学校业务会话已过期，请重新登录")
+        private fun requireEmptyReminder(html: String) {
+            val text = Jsoup.parse(html).text()
+            val counts = TASK_COURSE_COUNT.findAll(text).map { it.groupValues[1] }.toList()
+            val hasPending = counts.any { count -> count.any { it != '0' } }
+            val countedTasks = counts.isNotEmpty() && listOf("待办", "作业", "测验", "待提交", "待完成").any(text::contains)
+            if (hasPending || (!countedTasks && TASK_EMPTY.none(text::contains))) {
+                throw CampusUnavailable("未能确认学校待办清单为空，保留上次数据")
+            }
+        }
         private fun requireKnownEmpty(html: String, markers: List<String>) {
             if (markers.none(Jsoup.parse(html).text()::contains)) throw CampusUnavailable("学校返回的页面结构无法识别，保留上次数据")
         }
