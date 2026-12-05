@@ -71,8 +71,11 @@ internal class DeskStore(root: Path, account: String, val demo: Boolean = false)
         saveGradeRows("grades-${term.key}.dat", data)
     }
     fun grades(term: Term): List<AcademicGrade>? = gradeRows("grades-${term.key}.dat")
-    fun saveAllGrades(data: List<AcademicGrade>) = saveGradeRows("grades-all.dat", data)
-    fun allGrades(): List<AcademicGrade>? = gradeRows("grades-all.dat")
+    fun saveAllGrades(data: List<AcademicGrade>, savedAt: Long = System.currentTimeMillis()) =
+        saveGradeRows("grades-all.dat", data, savedAt)
+    fun allGradesCache(): Pair<List<AcademicGrade>, Long?>? = read("grades-all.dat")?.let {
+        decodeGradeRows(it) to it.optLong("savedAt", 0).takeIf { time -> time > 0 }
+    }
     fun hasHistoricalTermGrades(): Boolean {
         if (!Files.isDirectory(dir)) return false
         val semesterFile = Regex("""grades-\d{4}-[123]\.dat""")
@@ -83,13 +86,14 @@ internal class DeskStore(root: Path, account: String, val demo: Boolean = false)
             }
         }
     }
-    private fun saveGradeRows(file: String, data: List<AcademicGrade>) {
+    private fun saveGradeRows(file: String, data: List<AcademicGrade>, savedAt: Long? = null) {
         val rows=JSONArray()
         data.forEach { g -> rows.put(JSONArray(listOf(g.name,g.score,g.credits,g.gradePoint,g.type,g.term,g.code,g.college,g.sectionId,g.detail))) }
-        save(file,JSONObject().put("rows",rows))
+        save(file,JSONObject().put("rows",rows).apply { if (savedAt != null) put("savedAt", savedAt) })
     }
-    private fun gradeRows(file: String): List<AcademicGrade>? {
-        val rows = read(file)?.getJSONArray("rows") ?: return null
+    private fun gradeRows(file: String): List<AcademicGrade>? = read(file)?.let(::decodeGradeRows)
+    private fun decodeGradeRows(json: JSONObject): List<AcademicGrade> {
+        val rows = json.getJSONArray("rows")
         return List(rows.length()) { i -> rows.getJSONArray(i).let { r ->
             AcademicGrade(r.getString(0),r.getString(1),r.getString(2),r.getString(3),r.optString(4),r.optString(5),r.optString(6),r.optString(7),r.optString(8),r.optString(9))
         } }

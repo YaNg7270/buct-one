@@ -6,6 +6,13 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
 class GradeBookTest {
@@ -127,5 +134,83 @@ class GradeBookTest {
         assertEquals(fall, store().gradeBook(first).semester)
         assertEquals(fall, store().grades(first))
         assertFalse(store().gradeBook(first).needsSync)
+    }
+
+    @Test fun sixHourExpiryIncludesEmptyArchivesAndLegacyFilesRemainVisible() = runBlocking {
+        val dir = temp.root.toPath()
+        val db = DeskStore(dir, "synthetic-demo", true)
+        val saved = 1_790_000_000_000L
+        val sixHours = 6 * 60 * 60 * 1000L
+        var now = saved + sixHours - 1
+        val gate = GradeRefresh(db) { now }
+        db.saveAllGrades(emptyList(), saved)
+        db.saveOfficialGpa(OfficialGpa(null))
+        val (fresh, _) = gate.refresh(first, false, ::noRequest, ::noRequest, ::noRequest)
+        assertEquals(emptyList(), fresh.all)
+        assertFalse(fresh.archiveExpired(now))
+        now++
+        val (refreshed, errors) = gate.refresh(first, false, { fall }, ::noRequest, { 3.0 })
+        assertTrue(errors.isEmpty())
+        assertEquals(now, refreshed.savedAt)
+        assertEquals(fall, db.gradeBook(first).semester)
+        val path = dir.resolve("demo/grades-all.dat")
+        val old = org.json.JSONObject(Files.readString(path)).apply { remove("savedAt") }
+        Files.writeString(path, old.toString())
+        val legacy = DeskStore(dir, "synthetic-demo", true).gradeBook(first)
+        assertEquals(fall, legacy.semester)
+        assertTrue(legacy.archiveExpired(now))
+        assertTrue(GradeBook(savedAt = now + 1).archiveExpired(now))
+    }
+
+    @Test fun failedExpiredRefreshKeepsOldAgeAndManualRefreshBypassesRetryDelay() = runBlocking {
+        val db = store()
+        val saved = System.currentTimeMillis() - 7 * 60 * 60 * 1000L
+        var now = saved + 7 * 60 * 60 * 1000L
+        val gate = GradeRefresh(db) { now }
+        db.saveAllGrades(fall, saved)
+        db.saveOfficialGpa(OfficialGpa(3.0))
+        val (kept, errors) = gate.refresh(first, false, { throw IOException("offline") }, ::noRequest, { throw IOException("offline") })
+        assertEquals(2, errors.size)
+        assertEquals(fall, kept.all)
+        assertEquals(saved, store().gradeBook(first).savedAt)
+        now += 1_000
+        assertEquals(fall, gate.refresh(second, false, ::noRequest, ::noRequest, ::noRequest).first.all)
+        val (updated, retryErrors) = gate.refresh(second, true, { fall + spring }, ::noRequest, { 3.56 })
+        assertTrue(retryErrors.isEmpty())
+        assertEquals(spring, updated.semester)
+        assertEquals(now, store().gradeBook(second).savedAt)
+    }
+
+    @Test fun concurrentPageAndTermEntriesShareTheInFlightArchive() = runBlocking {
+        val db = store()
+        val clock = System.currentTimeMillis()
+        db.saveAllGrades(fall, clock - 7 * 60 * 60 * 1000L)
+        db.saveOfficialGpa(OfficialGpa(3.0))
+        db.saveAcademicSelection(second, true)
+        val gate = GradeRefresh(db) { clock }
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val firstVisit = async(Dispatchers.IO) {
+            gate.refresh(first, false, {
+                calls.incrementAndGet()
+                started.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                fall + spring
+            }, ::noRequest, { 3.56 })
+        }
+        try {
+            assertTrue(started.await(10, TimeUnit.SECONDS))
+            assertEquals(fall, store().gradeBook(first).semester)
+            val secondVisit = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                gate.refresh(second, false, ::noRequest, ::noRequest, ::noRequest)
+            }
+            assertFalse(secondVisit.isCompleted)
+            release.countDown()
+            assertEquals(fall, firstVisit.await().first.semester)
+            assertEquals(spring, secondVisit.await().first.semester)
+            assertEquals(1, calls.get())
+            assertEquals(second to true, store().academicSelection())
+        } finally { release.countDown() }
     }
 }

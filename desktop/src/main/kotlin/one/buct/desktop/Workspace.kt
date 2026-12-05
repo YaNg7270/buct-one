@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.buct.course.academic.AcademicScheduleEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import one.buct.desktop.campus.CampusModule
@@ -106,8 +108,7 @@ internal fun Workspace(
             .onFailure { message = "无法保存学期选择" }
     }
     val academicView = view == View.HOME || view == View.SCHEDULE || view == View.GRADES
-    var openedAcademic by remember(term) { mutableStateOf(academicView) }
-    LaunchedEffect(academicView, term) { if (academicView) openedAcademic = true }
+    val gradeRefresh = remember(store) { GradeRefresh(store) }
     var tasks by remember { mutableStateOf(emptyList<LocalTask>()) }
     var schedule by remember(term) { mutableStateOf<List<AcademicScheduleEntry>?>(null) }
     var personal by remember(term) { mutableStateOf(emptyList<AcademicScheduleEntry>()) }
@@ -137,52 +138,60 @@ internal fun Workspace(
             .onSuccess { personal = it }
             .onFailure { message = "未能读取本机自定义课程" }
     }
-    LaunchedEffect(term, refreshId, openedAcademic) {
+    LaunchedEffect(term, refreshId) {
         val selected = term
-        syncing = false
-        val readErrors = mutableListOf<String>()
-        val (cs, gs, first) = withContext(Dispatchers.IO) {
-            val cachedSchedule = runCatching { store.schedule(selected) }.onFailure { readErrors += "课表" }.getOrNull()
-            val cachedBook = store.gradeBook(selected) { readErrors += it }
-            val cachedMonday = runCatching { store.firstMonday(selected) }.onFailure { readErrors += "教学周起始日" }.getOrNull()
-            Triple(cachedSchedule, cachedBook, cachedMonday)
-        }
-        schedule = if (demo) Demo.courses else cs
-        gradeBook = if (demo) Demo.gradeBook(selected) else gs
-        monday = first ?: if (demo) date.minusDays((date.dayOfWeek.value - 1).toLong()).minusWeeks(10) else null
-        if (refreshId == 0) {
-            week = monday?.let { (ChronoUnit.DAYS.between(it, date) / 7 + 1).toInt().coerceIn(1, 25) } ?: 1
-        }
-        state = if (demo) "演示数据" else if (cs != null || gs.semester != null || gs.all != null) "本机缓存" else "尚未同步"
-        val cacheMessage = if (readErrors.isEmpty()) "" else "读取本机缓存时发现问题：" + readErrors.joinToString("、")
-        academicMessage = cacheMessage
-        if (!openedAcademic || demo) return@LaunchedEffect
-        val force = refreshId > 0
-        if (!force && schedule != null && !gradeBook.needsSync) return@LaunchedEffect
-        syncing = true
-        val errors = mutableListOf<String>()
-        try {
-            if (force || schedule == null) {
-                val cs = withContext(Dispatchers.IO) {
-                    runCatching { identity.schedule(user, selected.year, selected.semester).also { store.saveSchedule(selected, it) } }
-                }
-                cs.onSuccess { schedule = it }.onFailure { errors += "课表：" + (it.message ?: "同步失败") }
-            }
-            if (force || gradeBook.needsSync) {
-                val previous = gradeBook
-                val (updated, gradeErrors) = withContext(Dispatchers.IO) {
-                    store.syncGradeBook(selected, previous, force, { identity.allGrades(user) },
-                        { identity.grades(user, selected.year, selected.semester) }, { identity.officialGpa(user) })
-                }
-                gradeBook = updated
-                errors += gradeErrors
-            }
-            state = if (errors.isEmpty()) "已同步"
-            else if (schedule != null || gradeBook.semester != null || gradeBook.official?.point != null) "部分数据可用"
-            else "尚未同步"
-            academicMessage = (listOf(cacheMessage) + errors).filter(String::isNotEmpty).joinToString("  ·  ")
-        } finally {
+        var firstRead = true
+        var manualPending = refreshId > 0
+        // Collect sequentially: navigating to a different page never cancels a running grade request.
+        snapshotFlow { view }.collect { page ->
+            val requestAcademic = page == View.HOME || page == View.SCHEDULE || page == View.GRADES
+            if (!firstRead && !requestAcademic) return@collect
+            val force = manualPending && requestAcademic
+            if (force) manualPending = false
             syncing = false
+            val readErrors = mutableListOf<String>()
+            val (cs, gs, first) = withContext(Dispatchers.IO) {
+                val cachedSchedule = runCatching { store.schedule(selected) }.onFailure { readErrors += "课表" }.getOrNull()
+                val cachedBook = store.gradeBook(selected) { readErrors += it }
+                val cachedMonday = runCatching { store.firstMonday(selected) }.onFailure { readErrors += "教学周起始日" }.getOrNull()
+                Triple(cachedSchedule, cachedBook, cachedMonday)
+            }
+            schedule = if (demo) Demo.courses else cs
+            gradeBook = if (demo) Demo.gradeBook(selected) else gs
+            monday = first ?: if (demo) date.minusDays((date.dayOfWeek.value - 1).toLong()).minusWeeks(10) else null
+            if (firstRead && !force) {
+                week = monday?.let { (ChronoUnit.DAYS.between(it, date) / 7 + 1).toInt().coerceIn(1, 25) } ?: 1
+            }
+            state = if (demo) "演示数据" else if (cs != null || gs.semester != null || gs.all != null) "本机缓存" else "尚未同步"
+            val cacheMessage = if (readErrors.isEmpty()) "" else "读取本机缓存时发现问题：" + readErrors.joinToString("、")
+            academicMessage = cacheMessage
+            firstRead = false
+            if (!requestAcademic || demo) return@collect
+            if (!force && schedule != null && !gradeBook.needsSync) return@collect
+            syncing = true
+            val errors = mutableListOf<String>()
+            try {
+                if (force || schedule == null) {
+                    val cs = withContext(Dispatchers.IO) {
+                        runCatching { identity.schedule(user, selected.year, selected.semester).also { store.saveSchedule(selected, it) } }
+                    }
+                    cs.onSuccess { schedule = it }.onFailure { errors += "课表：" + (it.message ?: "同步失败") }
+                }
+                if (force || gradeBook.needsSync) {
+                    val (updated, gradeErrors) = withContext(Dispatchers.IO) {
+                        gradeRefresh.refresh(selected, force, { identity.allGrades(user) },
+                            { identity.grades(user, selected.year, selected.semester) }, { identity.officialGpa(user) })
+                    }
+                    gradeBook = updated
+                    errors += gradeErrors
+                }
+                state = if (errors.isEmpty() && !gradeBook.needsSync) "已同步"
+                else if (schedule != null || gradeBook.semester != null || gradeBook.official?.point != null) "部分数据可用"
+                else "尚未同步"
+                academicMessage = (listOf(cacheMessage) + errors).filter(String::isNotEmpty).joinToString("  ·  ")
+            } finally {
+                syncing = false
+            }
         }
     }
 
