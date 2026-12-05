@@ -78,24 +78,7 @@ internal class AcademicQueries(private val client: OkHttpClient) {
                 data.optInt("code", 0) in 400..599 || data.optString("status").lowercase() in setOf("error", "fail", "failed"))
                 throw IOException("学校成绩查询未成功")
             val rows = data.optJSONArray("items") ?: throw IOException("学校成绩响应格式已变化")
-            val batch = List(rows.length()) { i ->
-                val row = rows.requireRow(i)
-                val name = row.field("kc_mc", "kcmc", "KCMC", "courseName")
-                if (name.isEmpty()) throw IOException("学校成绩记录缺少课程名称")
-                val best = row.field("MAXCJ", "maxcj")
-                val nature = row.field("ksxzmc", "ksxz", "KSXZMC", "KSXZ").ifBlank {
-                    when {
-                        best.isNotEmpty() && best == row.field("CXCJ", "cxcj") -> "重修"
-                        best.isNotEmpty() && best == row.field("BKCJ", "bkcj") -> "补考"
-                        else -> ""
-                    }
-                }
-                AcademicGrade(name, row.field("zcjstr", "MAXCJ", "maxcj", "cj", "zcj", "CJ"), row.field("xf", "XF"),
-                    row.field("jd", "xfjd", "JD"), row.field("kcsx", "kcxzmc", "kcxz", "kclbmc", "KCXZMC"),
-                    row.gradeTerm().ifEmpty { selectedTerm }, row.field("kch", "kch_id", "KCH"), row.field("kkbmmc", "jgmc"),
-                    row.field("jxb_id", "jx0404id"),
-                    listOf(nature,row.field("cjbs", "CJBS")).filter(String::isNotBlank).joinToString(" · "))
-            }
+            val batch = List(rows.length()) { i -> rows.requireRow(i).grade(selectedTerm) }
             if (batch.isNotEmpty() && !seenPages.add(batch)) throw IOException("学校成绩返回重复分页")
             all.addAll(batch)
             val pages = data.optInt("totalPage", -1)
@@ -107,6 +90,24 @@ internal class AcademicQueries(private val client: OkHttpClient) {
             if (batch.isEmpty()) throw IOException("学校成绩分页不完整")
         }
         throw IOException("学校成绩分页数超出预期")
+    }
+
+    private fun JSONObject.grade(selectedTerm: String): AcademicGrade {
+        val name = field("kc_mc", "kcmc", "KCMC", "courseName")
+        if (name.isEmpty()) throw IOException("学校成绩记录缺少课程名称")
+        val best = field("MAXCJ", "maxcj")
+        val nature = field("ksxzmc", "ksxz", "KSXZMC", "KSXZ").ifBlank {
+            when {
+                best.isNotEmpty() && best == field("CXCJ", "cxcj") -> "重修"
+                best.isNotEmpty() && best == field("BKCJ", "bkcj") -> "补考"
+                else -> ""
+            }
+        }
+        return AcademicGrade(name, field("zcjstr", "MAXCJ", "maxcj", "cj", "zcj", "CJ"), field("xf", "XF"),
+            field("jd", "xfjd", "JD"), field("kcsx", "kcxzmc", "kcxz", "kclbmc", "KCXZMC"),
+            gradeTerm().ifEmpty { selectedTerm }, field("kch", "kch_id", "KCH"), field("kkbmmc", "jgmc", "KKBMMC"),
+            field("jxb_id", "jx0404id", "JXB_ID"),
+            listOf(nature,field("cjbs", "CJBS")).filter(String::isNotBlank).joinToString(" · "))
     }
 
     private fun JSONObject.gradeTerm(): String {

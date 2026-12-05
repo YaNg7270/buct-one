@@ -5,6 +5,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.IOException
+import java.nio.file.Files
 import kotlin.test.*
 
 class GradeBookTest {
@@ -78,5 +79,53 @@ class GradeBookTest {
         val reopened = store()
         assertEquals(fall, reopened.gradeBook(first).semester)
         assertEquals(spring, reopened.gradeBook(second).semester)
+    }
+
+    @Test fun futureEmptySemesterCannotClearKnownHistoricalTranscript() {
+        val db = store()
+        val rows = fall + spring
+        val future = Term(2027, 1)
+        db.saveGrades(first, fall)
+        val (partial, errors) = db.syncGradeBook(future, db.gradeBook(future), false, { emptyList() },
+            { emptyList() }, { null })
+        assertEquals(1, errors.size)
+        assertEquals(emptyList(), partial.semester)
+        assertNull(partial.all)
+        assertEquals(fall, store().gradeBook(first).semester)
+        db.saveAllGrades(rows)
+        val previous = db.gradeBook(future)
+        val (kept, failures) = db.syncGradeBook(future, previous, true, { emptyList() }, ::noRequest, { 3.56 })
+        assertEquals(1, failures.size)
+        assertEquals(emptyList(), kept.semester)
+        assertEquals(rows, store().gradeBook(second).all)
+    }
+
+    @Test fun corruptedFilesAreIsolatedAndOnlyMissingPartsAreAutomaticallyRefetched() {
+        val db = store()
+        val rows = fall + spring
+        db.saveGrades(first, fall)
+        db.saveAllGrades(rows)
+        db.saveOfficialGpa(OfficialGpa(3.56))
+        fun corrupt(name: String) = Files.walk(temp.root.toPath()).use { paths ->
+            Files.write(paths.filter { it.fileName.toString() == name }.findFirst().get(), byteArrayOf(1,2,3))
+        }
+        corrupt("official-gpa.dat")
+        val issues = mutableListOf<String>()
+        val withoutOfficial = store().gradeBook(first) { issues += it }
+        assertEquals(listOf("学校累计绩点"), issues)
+        assertEquals(rows, withoutOfficial.all)
+        assertEquals(fall, withoutOfficial.semester)
+        assertEquals(3.56, db.syncGradeBook(first, withoutOfficial, false, ::noRequest, ::noRequest, { 3.56 }).first.official?.point)
+        corrupt("grades-all.dat")
+        issues.clear()
+        val withoutArchive = store().gradeBook(first) { issues += it }
+        assertEquals(listOf("全部学期成绩"), issues)
+        assertEquals(fall, withoutArchive.semester)
+        assertEquals(3.56, withoutArchive.official?.point)
+        assertEquals(rows, db.syncGradeBook(first, withoutArchive, false, { rows }, ::noRequest, ::noRequest).first.all)
+        corrupt("grades-${first.key}.dat")
+        assertEquals(fall, store().gradeBook(first).semester)
+        assertEquals(fall, store().grades(first))
+        assertFalse(store().gradeBook(first).needsSync)
     }
 }

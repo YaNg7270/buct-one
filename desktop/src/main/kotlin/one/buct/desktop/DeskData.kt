@@ -73,6 +73,16 @@ internal class DeskStore(root: Path, account: String, val demo: Boolean = false)
     fun grades(term: Term): List<AcademicGrade>? = gradeRows("grades-${term.key}.dat")
     fun saveAllGrades(data: List<AcademicGrade>) = saveGradeRows("grades-all.dat", data)
     fun allGrades(): List<AcademicGrade>? = gradeRows("grades-all.dat")
+    fun hasHistoricalTermGrades(): Boolean {
+        if (!Files.isDirectory(dir)) return false
+        val semesterFile = Regex("""grades-\d{4}-[123]\.dat""")
+        return Files.newDirectoryStream(dir, "grades-*.dat").use { paths ->
+            paths.any { path ->
+                val name = path.fileName.toString()
+                semesterFile.matches(name) && !runCatching { gradeRows(name) }.getOrNull().isNullOrEmpty()
+            }
+        }
+    }
     private fun saveGradeRows(file: String, data: List<AcademicGrade>) {
         val rows=JSONArray()
         data.forEach { g -> rows.put(JSONArray(listOf(g.name,g.score,g.credits,g.gradePoint,g.type,g.term,g.code,g.college,g.sectionId,g.detail))) }

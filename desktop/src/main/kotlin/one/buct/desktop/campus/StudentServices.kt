@@ -29,10 +29,11 @@ internal fun secondClass(http: CampusTransport): List<CampusRow> {
     val ticket = reply.url.queryParameter("ticket")?.takeIf { reply.url.host == target } ?: throw CampusUnavailable("未能建立第二课堂会话")
     val login = "$api/sys/casLogin".toHttpUrl().newBuilder().addQueryParameter("ticket", ticket).build()
     fun request() = Request.Builder().header("App-source", "yfdop").header("App-Version", "1.0.0").header("Device-Id", "buct-one-desktop")
-    val granted = http.execute(request().url(login).build(), setOf(apiHost)).text
+    val loginRequest = request().url(login).build()
+    val granted = http.campusRead(loginRequest) { http.execute(loginRequest, setOf(apiHost)) }.text
     val token = ScsParser.parseStringDataResponse(granted).takeIf(String::isNotBlank) ?: throw CampusUnavailable("第二课堂未授权")
     val req = request().url("$api/tStudent/getLoginStudentAllScore").header("App-Token", token).build()
-    return secondClassScores(http.execute(req, setOf(apiHost)).text)
+    return secondClassScores(http.campusRead(req) { http.execute(req, setOf(apiHost)) }.text)
 }
 
 internal fun secondClassScores(data: String): List<CampusRow> {

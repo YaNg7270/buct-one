@@ -86,7 +86,7 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
     ) = execute(Request.Builder().url(entry).build(), hosts + CAS_HOST, authNavigation = true,
         allowedPath = allowedPath, upgradeRedirectHosts = upgradeRedirectHosts, stopAt = stopAt)
 
-    fun webVpnStatus(): CampusRow {
+    private fun verifyWebVpn(): Boolean {
         val host = "w.buct.edu.cn"
         client.newCall(Request.Builder().url(WEBVPN_LOGIN_URL).build()).execute().use { response ->
             if (response.code !in 200..399) throw CampusUnavailable("学校 WebVPN 登录入口暂不可达")
@@ -98,11 +98,63 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
         val hasTicket = client.cookieJar.loadForRequest("https://$host/".toHttpUrl()).any {
             it.name == "wengine_vpn_ticketw_buct_edu_cn" && it.value.isNotBlank() && it.expiresAt > System.currentTimeMillis()
         }
-        val verified = hasTicket && !page.url.encodedPath.contains("login", ignoreCase = true) &&
-            (page.text.contains("注销") || page.text.contains("退出登录") || page.text.contains("logout", ignoreCase = true))
+        val dashboard = page.url.encodedPath == "/" && Jsoup.parse(page.text).let { doc ->
+            listOf("portal.js", "collection.js").all { name ->
+                doc.select("script[src]").any { it.attr("src").substringBefore('?') == "/wengine-vpn/js/js/$name" }
+            }
+        }
+        return hasTicket && !page.url.encodedPath.contains("login", ignoreCase = true) &&
+            (dashboard || page.text.contains("注销") || page.text.contains("退出登录") || page.text.contains("logout", ignoreCase = true))
+    }
+
+    fun webVpnStatus(): CampusRow {
+        val verified = verifyWebVpn()
         val note = if (verified) "学校返回已登录的 WebVPN 页面，访问范围由学校授权。" else
             "学校入口已响应，未确认此桌面账号具有 WebVPN 访问权限。可在浏览器中完成学校验证。"
         return CampusRow(if (verified) "已确认学校 WebVPN 会话" else "学校 WebVPN 入口可达", note)
+    }
+
+    // The mobile client and the school gateway use these fixed HTTPS routes for the two services.
+    fun campusRead(request: Request, direct: () -> CampusResponse): CampusResponse {
+        val url = request.url
+        val news = url.host == "mnews.buct.edu.cn" && url.encodedPath == "/mobile/getPortalArticleList16ByUser.rst"
+        val secondClass = url.host == "eapi.buct.edu.cn" && url.encodedPath in setOf("/sys/casLogin", "/tStudent/getLoginStudentAllScore")
+        require(request.method == "GET" && url.isHttps && url.port == 443 && url.username.isEmpty() &&
+            url.password.isEmpty() && (news || secondClass))
+        try {
+            return direct()
+        } catch (e: java.io.IOException) {
+            val causes = generateSequence<Throwable>(e) { it.cause }.toList()
+            val beforeRequest = e is java.net.UnknownHostException || e is java.net.ConnectException ||
+                (e is javax.net.ssl.SSLHandshakeException && causes.any { it is java.io.EOFException || it is java.net.SocketException })
+            if (!beforeRequest || causes.any { it is java.security.cert.CertificateException || it is javax.net.ssl.SSLPeerUnverifiedException }) throw e
+        }
+
+        if (!verifyWebVpn()) throw CampusUnavailable("直连失败，学校 WebVPN 尚未确认当前登录权限")
+        val gateway = "w.buct.edu.cn"
+        val route = if (news) NEWS_GATEWAY else SECOND_CLASS_GATEWAY
+        fun viaGateway(source: HttpUrl) = source.newBuilder().host(gateway).encodedPath(route + source.encodedPath).build()
+        val target = viaGateway(url)
+        if (!news) return execute(request.newBuilder().url(target).build(), setOf(gateway),
+            htmlRedirects = false, allowedPath = { it == target }).copy(url = url)
+
+        fun challenge(next: HttpUrl) = next.host == gateway && next.encodedPath == NEWS_CAS_GATEWAY &&
+            next.queryParameterNames == setOf("service") && next.queryParameterValues("service") == listOf(url.toString())
+        fun newsGet(address: HttpUrl): CampusResponse = execute(request.newBuilder().url(address).build(), setOf(gateway),
+            authNavigation = true, htmlRedirects = false, allowedPath = { it == address || it == target || challenge(it) },
+            stopAt = ::challenge)
+        var page = newsGet(target)
+        if (challenge(page.url)) {
+            fun callback(next: HttpUrl): Boolean = next.host == url.host && next.queryParameterValues("ticket").size == 1 &&
+                !next.queryParameter("ticket").isNullOrBlank() && next.newBuilder().removeAllQueryParameters("ticket").build() == url
+            val signed = openSession(cas(url.toString()), setOf(url.host), allowedPath = {
+                (it.host == CAS_HOST && it.encodedPath == "/login") || callback(it)
+            }, stopAt = ::callback)
+            if (!callback(signed.url)) throw CampusUnavailable("学校尚未授权读取资讯栏目")
+            page = newsGet(viaGateway(signed.url))
+            if (challenge(page.url)) throw CampusUnavailable("校内资讯登录未完成，请在 i 北化查看")
+        }
+        return page.copy(url = url)
     }
 
     fun downloadMail(url: HttpUrl, output: OutputStream, progress: (Long, Long?) -> Unit) {
@@ -144,6 +196,9 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
     }
 
     companion object {
+        private const val SECOND_CLASS_GATEWAY = "/https/77726476706e69737468656265737421f5f6519569327d536a468ca88d1b203b"
+        private const val NEWS_GATEWAY = "/https/77726476706e69737468656265737421fdf9448b347e6a457d1cc7a99c406d3641"
+        private const val NEWS_CAS_GATEWAY = "/https/77726476706e69737468656265737421e0f85388263c26526b0b9de29d51367b9c9d/cas/login"
         private const val MAX_BYTES = 4L * 1024 * 1024
         private val HTML_REDIRECT = Regex("""(?:window\.)?location(?:\.href)?\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
         private val META_CHARSET = Regex("""<meta\b[^>]*?charset\s*=\s*['"]?([A-Za-z0-9._-]+)""", RegexOption.IGNORE_CASE)

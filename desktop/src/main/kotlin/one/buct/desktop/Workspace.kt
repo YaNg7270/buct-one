@@ -140,21 +140,23 @@ internal fun Workspace(
     LaunchedEffect(term, refreshId, openedAcademic) {
         val selected = term
         syncing = false
-        val stored = runCatching {
-            withContext(Dispatchers.IO) {
-                Triple(store.schedule(selected), store.gradeBook(selected), store.firstMonday(selected))
-            }
+        val readErrors = mutableListOf<String>()
+        val (cs, gs, first) = withContext(Dispatchers.IO) {
+            val cachedSchedule = runCatching { store.schedule(selected) }.onFailure { readErrors += "课表" }.getOrNull()
+            val cachedBook = store.gradeBook(selected) { readErrors += it }
+            val cachedMonday = runCatching { store.firstMonday(selected) }.onFailure { readErrors += "教学周起始日" }.getOrNull()
+            Triple(cachedSchedule, cachedBook, cachedMonday)
         }
-        stored.onSuccess { (cs, gs, first) ->
-            schedule = if (demo) Demo.courses else cs
-            gradeBook = if (demo) Demo.gradeBook(selected) else gs
-            monday = first ?: if (demo) date.minusDays((date.dayOfWeek.value - 1).toLong()).minusWeeks(10) else null
-            if (refreshId == 0) {
-                week = monday?.let { (ChronoUnit.DAYS.between(it, date) / 7 + 1).toInt().coerceIn(1, 25) } ?: 1
-            }
-            state = if (demo) "演示数据" else if (cs != null || gs.semester != null || gs.all != null) "本机缓存" else "尚未同步"
-        }.onFailure { academicMessage = "无法读取当前账号的本机教务缓存，可点击“同步教务”重新获取" }
-        if (!openedAcademic || demo || stored.isFailure && refreshId == 0) return@LaunchedEffect
+        schedule = if (demo) Demo.courses else cs
+        gradeBook = if (demo) Demo.gradeBook(selected) else gs
+        monday = first ?: if (demo) date.minusDays((date.dayOfWeek.value - 1).toLong()).minusWeeks(10) else null
+        if (refreshId == 0) {
+            week = monday?.let { (ChronoUnit.DAYS.between(it, date) / 7 + 1).toInt().coerceIn(1, 25) } ?: 1
+        }
+        state = if (demo) "演示数据" else if (cs != null || gs.semester != null || gs.all != null) "本机缓存" else "尚未同步"
+        val cacheMessage = if (readErrors.isEmpty()) "" else "读取本机缓存时发现问题：" + readErrors.joinToString("、")
+        academicMessage = cacheMessage
+        if (!openedAcademic || demo) return@LaunchedEffect
         val force = refreshId > 0
         if (!force && schedule != null && !gradeBook.needsSync) return@LaunchedEffect
         syncing = true
@@ -178,7 +180,7 @@ internal fun Workspace(
             state = if (errors.isEmpty()) "已同步"
             else if (schedule != null || gradeBook.semester != null || gradeBook.official?.point != null) "部分数据可用"
             else "尚未同步"
-            academicMessage = if (errors.isEmpty()) "" else errors.joinToString("  ·  ")
+            academicMessage = (listOf(cacheMessage) + errors).filter(String::isNotEmpty).joinToString("  ·  ")
         } finally {
             syncing = false
         }

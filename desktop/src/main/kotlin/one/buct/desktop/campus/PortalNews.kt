@@ -68,7 +68,9 @@ private fun newsColumn(http: CampusTransport, column: PortalNewsColumn): List<Ca
     val url = "https://mnews.buct.edu.cn/mobile/getPortalArticleList16ByUser.rst?siteId=100000251&columnId=${column.columnId}&pageSize=15&beginIndex=0&scope=0"
     val request = Request.Builder().url(url).header("Accept", "application/json, text/javascript, */*; q=0.01")
         .header("Referer", "https://i.buct.edu.cn/_s2/students_sy/main.psp").build()
-    val result = http.execute(request, portalHosts, authNavigation = true, htmlRedirects = false, upgradeRedirectHosts = portalUpgradeHosts)
+    val result = http.campusRead(request) {
+        http.execute(request, portalHosts, authNavigation = true, htmlRedirects = false, upgradeRedirectHosts = portalUpgradeHosts)
+    }
     if (result.url.host != "mnews.buct.edu.cn") throw CampusUnavailable("校内资讯未返回栏目内容，请检查校园网络与登录状态")
     val raw = result.text
     val start = raw.indexOf('{')
