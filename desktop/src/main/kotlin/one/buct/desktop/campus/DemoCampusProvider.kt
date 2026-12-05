@@ -18,7 +18,8 @@ object DemoCampusProvider : CampusProvider {
         CampusModule.FITNESS -> listOf(CampusRow("肺活量", "示例体测 · 良好"))
         CampusModule.SECOND_CLASS -> listOf(CampusRow("志愿服务", "示例积分 · 2 分"))
         CampusModule.PRACTICE -> listOf(CampusRow("工程实践讲座", "示例报名记录"))
-        CampusModule.CARD -> listOf(CampusRow("校园卡余额", "示例金额 · 50.00 元"))
+        CampusModule.CARD_BALANCE -> listOf(CampusRow("余额 50.00 元", "示例 · 校方更新时间 2026-12-04 12:30:00"))
+        CampusModule.CARD -> listOf(CampusRow("示例食堂消费", "2026-12-04 12:30 · 交易 8.50 元 · 交易后余额 50.00 元"))
         CampusModule.ELECTRICITY -> listOf(CampusRow("宿舍余电", "示例读数 · 42 度"))
         CampusModule.NETWORK_FEES -> listOf(CampusRow("校园网余额", "示例金额 · 25.00 元"))
         CampusModule.NEWS -> listOf(CampusRow("开放实验室征集学生作品", "北化新闻 · 示例新闻中心", id = "demo-news",

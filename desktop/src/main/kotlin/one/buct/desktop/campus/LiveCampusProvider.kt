@@ -17,7 +17,10 @@ import org.jsoup.Jsoup
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
 import java.util.HexFormat
 
 private const val TASK_ORIGIN = "https://course.buct.edu.cn"
@@ -58,7 +61,7 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
         CampusModule.COURSES, CampusModule.TASKS -> synchronized(courseLock) { courses(module) }
         CampusModule.MAIL -> inbox()
         CampusModule.NOTICES -> notices()
-        CampusModule.LIBRARY, CampusModule.CALENDAR -> portal(module)
+        CampusModule.LIBRARY, CampusModule.CALENDAR, CampusModule.CARD_BALANCE -> portal(module)
         CampusModule.SPORTS, CampusModule.FITNESS -> sports(module)
         CampusModule.SECOND_CLASS -> secondClass(http)
         CampusModule.PRACTICE -> practice(http)
@@ -379,6 +382,27 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
                 .header("Referer", "$base/_s2/students_sy/main.psp")
                 .header("X-Requested-With", "XMLHttpRequest").build()
             return http.execute(request, hosts).text
+        }
+        if (module == CampusModule.CARD_BALANCE) {
+            val payload = JSONObject(query("/_web/fusionportal/getYktOrBook.jsp?type=ykt&_p=$PORTAL_CTX"))
+            if (payload.optString("result") != "1") throw CampusUnavailable("学校门户未确认校园卡余额，请在 i 北化查看")
+            val cards = payload.optJSONArray("data") ?: throw CampusUnavailable("学校门户未返回校园卡列表")
+            if (cards.length() == 0) {
+                return listOf(CampusRow("门户未列出校园卡", "请在 i 北化核对校园卡绑定状态。"))
+            }
+            val card = cards.optJSONObject(0) ?: throw CampusUnavailable("学校门户返回的校园卡资料无法识别")
+            val rawAmount = card.optString("balance").trim()
+            if (!rawAmount.matches(Regex("""[+-]?[0-9]{1,19}(?:\.0{1,8})?"""))) {
+                throw CampusUnavailable("学校门户未提供有效的校园卡余额")
+            }
+            val yuan = rawAmount.toBigDecimal().movePointLeft(2).setScale(2).toPlainString()
+            val timestamp = card.optString("txdate").trim()
+            val updated = runCatching {
+                LocalDateTime.parse(timestamp, DateTimeFormatter.ofPattern("uuuuMMddHHmmss").withResolverStyle(ResolverStyle.STRICT))
+                    .format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss"))
+            }.getOrNull()
+            val timeLabel = updated?.let { "校方更新时间 $it" } ?: "校方未提供可确认的更新时间"
+            return listOf(CampusRow("余额 $yuan 元", timeLabel))
         }
         if (module == CampusModule.LIBRARY) {
             val raw = query("/_web/fusionportal/getYktOrBook.jsp?page=1&rows=50&type=book&_p=$PORTAL_CTX")

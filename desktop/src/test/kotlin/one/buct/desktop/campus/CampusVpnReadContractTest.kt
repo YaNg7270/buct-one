@@ -30,6 +30,7 @@ class CampusVpnReadContractTest {
         val vpnHome = session.requests.indexOfFirst { it.url.host == VPN && it.url.encodedPath == "/" }
         val firstGatewayRead = session.requests.indexOfFirst { it.url.host == VPN && it.url.encodedPath.startsWith(EAPI_PREFIX) }
         assertTrue(vpnAuth >= 0 && vpnHome > vpnAuth && firstGatewayRead > vpnHome)
+        assertEquals(1, session.requests.count { it.url.host == CAS && it.url.queryParameter("service") == VPN_SERVICE })
         val reads = session.requests.filter { it.url.host == VPN && it.url.encodedPath.startsWith(EAPI_PREFIX) }
         assertEquals(listOf(EAPI_PREFIX + EXCHANGE, EAPI_PREFIX + SCORES), reads.map { it.url.encodedPath })
         assertEquals(setOf("ticket"), reads[0].url.queryParameterNames)
@@ -130,7 +131,10 @@ class CampusVpnReadContractTest {
         private val cookies = mutableListOf<Cookie>()
         private val jar = object : CookieJar {
             override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-                if (url.host == VPN) this@Fixture.cookies.addAll(cookies.filter { it.hostOnly && it.domain == VPN && it.secure })
+                if (url.host == VPN) for (cookie in cookies.filter { it.hostOnly && it.domain == VPN && it.secure }) {
+                    this@Fixture.cookies.removeAll { it.name == cookie.name && it.path == cookie.path && it.domain == cookie.domain }
+                    this@Fixture.cookies.add(cookie)
+                }
             }
             override fun loadForRequest(url: HttpUrl): List<Cookie> = cookies.filter { it.matches(url) }
         }

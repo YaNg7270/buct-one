@@ -715,7 +715,11 @@ private fun CampusDetail(
                     }
                     if (infoUrl != null) {
                         Action(
-                            label = if (module == CampusModule.WEBVPN) "打开学校 WebVPN" else "阅读校方原文",
+                            label = when (module) {
+                                CampusModule.WEBVPN -> "打开学校 WebVPN"
+                                CampusModule.NETWORK_FEES -> "打开校园网自服务"
+                                else -> "阅读校方原文"
+                            },
                             onClick = { openUrl = infoUrl },
                             enabled = !demo,
                         )

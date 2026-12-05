@@ -15,7 +15,7 @@ enum class CampusModule(val title: String) {
     COURSES("在线课程"), TASKS("课程待办"), MAIL("校园收件箱"), NOTICES("教务提醒"),
     LIBRARY("图书在借"), CALENDAR("教学日历"), SPORTS("体育成绩"), FITNESS("体测成绩"),
     SECOND_CLASS("第二课堂"), PRACTICE("实践教学"), CARD("校园卡"), ELECTRICITY("宿舍电费"), NETWORK_FEES("校园网费"),
-    NEWS("i 北化资讯"), WEBVPN("学校 WebVPN")
+    NEWS("i 北化资讯"), WEBVPN("学校 WebVPN"), CARD_BALANCE("校园卡余额")
 }
 
 enum class CampusOrigin { LIVE, CACHED, DEMO, NEVER }
@@ -60,9 +60,9 @@ internal fun schoolServiceEntry(module: CampusModule): Pair<String, String> = wh
     CampusModule.SECOND_CLASS -> "打开第二课堂" to "https://sidportal.buct.edu.cn/login?service=https%3A%2F%2Fscs.buct.edu.cn%2FcommonLogin"
     CampusModule.CARD -> "打开校园卡服务" to "https://ecard.buct.edu.cn/index"
     CampusModule.ELECTRICITY -> "学校企业微信指引" to "https://cit.buct.edu.cn/2026/1118/c7949a224534/page.htm"
-    CampusModule.NETWORK_FEES -> "学校校园网指引" to "https://cit.buct.edu.cn/xyw/list.htm"
+    CampusModule.NETWORK_FEES -> "打开校园网自服务" to "https://tree.buct.edu.cn/"
     CampusModule.WEBVPN -> "打开学校 WebVPN" to WEBVPN_LOGIN_URL
-    CampusModule.LIBRARY, CampusModule.CALENDAR, CampusModule.NEWS -> "打开 i 北化" to "https://i.buct.edu.cn/"
+    CampusModule.LIBRARY, CampusModule.CALENDAR, CampusModule.NEWS, CampusModule.CARD_BALANCE -> "打开 i 北化" to "https://i.buct.edu.cn/"
 }
 
 /** Each instance belongs to one authenticated account. Only display data enters the cache. */

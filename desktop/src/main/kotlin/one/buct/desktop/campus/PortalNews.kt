@@ -18,6 +18,7 @@ internal fun webVpnBrowserEntry() = CampusRow("在浏览器打开学校 WebVPN",
 
 fun schoolInformationPage(module: CampusModule, row: CampusRow): URI? = when (module) {
     CampusModule.NEWS -> schoolArticleUri(row.officialUrl)
+    CampusModule.NETWORK_FEES -> URI.create("https://tree.buct.edu.cn/")
     CampusModule.WEBVPN -> if (row.officialUrl == WEBVPN_LOGIN_URL) URI.create(WEBVPN_LOGIN_URL) else null
     else -> null
 }

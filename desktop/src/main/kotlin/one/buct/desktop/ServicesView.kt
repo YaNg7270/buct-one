@@ -27,13 +27,18 @@ private val academicNames = mapOf("exams" to "考试安排", "curriculum" to "�
     val p = Theme.current
     var campusMenu by remember { mutableStateOf(false) }
     var academicMenu by remember { mutableStateOf(false) }
+    val card = service == CampusModule.CARD || service == CampusModule.CARD_BALANCE
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
-                Action(if (academicTool.isEmpty()) service.title + "  ▾" else "校园服务  ▾", { campusMenu = true }, primary = academicTool.isEmpty())
+                val serviceTitle = if (card) "校园卡" else service.title
+                Action(if (academicTool.isEmpty()) "$serviceTitle  ▾" else "校园服务  ▾", { campusMenu = true }, primary = academicTool.isEmpty())
                 DropdownMenu(campusMenu, { campusMenu = false }, Modifier.background(p.surface)) {
-                    CampusModule.entries.filter { it != CampusModule.MAIL }.forEach { item ->
-                        DropdownMenuItem({ campusMenu = false; onService(item) }) { Label(item.title) }
+                    CampusModule.entries.filterNot { it == CampusModule.MAIL || it == CampusModule.CARD_BALANCE }.forEach { item ->
+                        DropdownMenuItem({
+                            campusMenu = false
+                            onService(if (item == CampusModule.CARD) CampusModule.CARD_BALANCE else item)
+                        }) { Label(item.title) }
                     }
                 }
             }
@@ -42,6 +47,12 @@ private val academicNames = mapOf("exams" to "考试安排", "curriculum" to "�
                 DropdownMenu(academicMenu, { academicMenu = false }, Modifier.background(p.surface)) {
                     academicNames.forEach { (id, title) -> DropdownMenuItem({ academicMenu = false; onAcademic(id) }) { Label(title) } }
                 }
+            }
+        }
+        if (academicTool.isEmpty() && card) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Action("余额", { onService(CampusModule.CARD_BALANCE) }, primary = service == CampusModule.CARD_BALANCE)
+                Action("消费流水", { onService(CampusModule.CARD) }, primary = service == CampusModule.CARD)
             }
         }
         key(repo, identity, user, demo, term, academicTool) {

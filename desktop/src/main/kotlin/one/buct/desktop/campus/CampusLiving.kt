@@ -26,7 +26,12 @@ internal fun networkStatus(http: CampusTransport): List<CampusRow> {
     val host = "tree.buct.edu.cn"
     val url = "https://$host/cgi-bin/rad_user_info".toHttpUrl().newBuilder()
         .addQueryParameter("callback", "buctDesktopStatus").addQueryParameter("_", System.currentTimeMillis().toString()).build()
-    val raw = http.execute(Request.Builder().url(url).header("Referer", "https://$host/").build(), setOf(host)).text
+    val raw = try {
+        http.execute(Request.Builder().url(url).header("Referer", "https://$host/").build(), setOf(host)).text
+    } catch (e: java.io.IOException) {
+        if (e is CampusUnavailable) throw e
+        throw CampusUnavailable("当前设备未能直连校园网认证服务。可在连接 BUCT 校园网后重试，或打开学校自服务查看网费。")
+    }
     return listOf(networkAttachmentStatus(raw))
 }
 

@@ -86,7 +86,18 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
     ) = execute(Request.Builder().url(entry).build(), hosts + CAS_HOST, authNavigation = true,
         allowedPath = allowedPath, upgradeRedirectHosts = upgradeRedirectHosts, stopAt = stopAt)
 
-    private fun verifyWebVpn(): Boolean {
+    private var verifiedTicket: okhttp3.Cookie? = null
+    private var verifiedAt = 0L
+
+    private fun vpnTicket() = client.cookieJar.loadForRequest("https://w.buct.edu.cn/".toHttpUrl()).firstOrNull {
+        it.name == "wengine_vpn_ticketw_buct_edu_cn" && it.value.isNotBlank() && it.expiresAt > System.currentTimeMillis()
+    }
+
+    @Synchronized private fun verifyWebVpn(reuseRecent: Boolean = false): Boolean {
+        val current = vpnTicket()
+        if (reuseRecent && current != null && current == verifiedTicket &&
+            System.nanoTime() - verifiedAt in 0L..60_000_000_000L) return true
+        verifiedTicket = null
         val host = "w.buct.edu.cn"
         client.newCall(Request.Builder().url(WEBVPN_LOGIN_URL).build()).execute().use { response ->
             if (response.code !in 200..399) throw CampusUnavailable("学校 WebVPN 登录入口暂不可达")
@@ -95,16 +106,19 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
         val page = openSession(cas(callback), setOf(host))
         if (page.url.host != host) throw CampusUnavailable("学校 WebVPN 尚未完成标准登录")
         if (page.url.encodedPath.startsWith("/wengine-vpn/failed")) throw CampusUnavailable("学校 WebVPN 返回登录失败，请在浏览器完成学校验证")
-        val hasTicket = client.cookieJar.loadForRequest("https://$host/".toHttpUrl()).any {
-            it.name == "wengine_vpn_ticketw_buct_edu_cn" && it.value.isNotBlank() && it.expiresAt > System.currentTimeMillis()
-        }
+        val ticket = vpnTicket()
         val dashboard = page.url.encodedPath == "/" && Jsoup.parse(page.text).let { doc ->
             listOf("portal.js", "collection.js").all { name ->
                 doc.select("script[src]").any { it.attr("src").substringBefore('?') == "/wengine-vpn/js/js/$name" }
             }
         }
-        return hasTicket && !page.url.encodedPath.contains("login", ignoreCase = true) &&
+        val verified = ticket != null && !page.url.encodedPath.contains("login", ignoreCase = true) &&
             (dashboard || page.text.contains("注销") || page.text.contains("退出登录") || page.text.contains("logout", ignoreCase = true))
+        if (verified) {
+            verifiedTicket = ticket
+            verifiedAt = System.nanoTime()
+        }
+        return verified
     }
 
     fun webVpnStatus(): CampusRow {
@@ -130,7 +144,7 @@ internal class CampusTransport(sessionClient: OkHttpClient) {
             if (!beforeRequest || causes.any { it is java.security.cert.CertificateException || it is javax.net.ssl.SSLPeerUnverifiedException }) throw e
         }
 
-        if (!verifyWebVpn()) throw CampusUnavailable("直连失败，学校 WebVPN 尚未确认当前登录权限")
+        if (!verifyWebVpn(reuseRecent = true)) throw CampusUnavailable("直连失败，学校 WebVPN 尚未确认当前登录权限")
         val gateway = "w.buct.edu.cn"
         val route = if (news) NEWS_GATEWAY else SECOND_CLASS_GATEWAY
         fun viaGateway(source: HttpUrl) = source.newBuilder().host(gateway).encodedPath(route + source.encodedPath).build()
