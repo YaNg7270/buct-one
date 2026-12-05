@@ -49,11 +49,15 @@ internal fun schoolHomeworkBrowserPage(row: CampusRow, courseKey: String): java.
     return path?.let { java.net.URI.create("$TASK_ORIGIN$it") }
 }
 
-class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
+class LiveCampusProvider internal constructor(client: OkHttpClient, private val nanoTime: () -> Long) : CampusProvider {
+    constructor(client: OkHttpClient) : this(client, System::nanoTime)
+
     private val http = CampusTransport(client)
     private val card = CardActivity(client)
     private val network = CampusTransport(client.newBuilder().cookieJar(okhttp3.CookieJar.NO_COOKIES).build())
     private val courseLock = Any()
+    private val courseCookies = client.cookieJar
+    private var resourceContext: CourseResourceContext? = null
     private val mailLock = Any()
     private var activeMailSid: String? = null
     override fun loginCard(account: String, password: CharArray) = card.login(account, password)
@@ -118,6 +122,7 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
     }
 
     private fun openCourseSession() {
+        resourceContext = null
         val landing = http.openSession(THEOL_SSO, setOf(COURSE, "portal.buct.edu.cn"), allowedPath = { url ->
             when (url.host) {
                 COURSE -> url.encodedPath in setOf("/meol/homepage/common/sso_login.jsp", "/meol/welcomepage/student/index.jsp", "/meol/homepage/student/index.jsp", "/meol/personal.do")
@@ -189,11 +194,57 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
 
     private data class CourseItem(val row: CampusRow, val link: HttpUrl? = null, val referer: HttpUrl? = null)
 
-    private fun courseItems(detailId: String): List<CourseItem> {
+    private data class CourseResourceContext(
+        val course: String, val session: String?, val openedAt: Long,
+        val listings: MutableMap<String, List<CourseItem>> = linkedMapOf()
+    )
+
+    private fun courseSessionFingerprint(): String? {
+        val sessionCookies = courseCookies.loadForRequest("$TASK_ORIGIN/meol/common/script/listview.jsp".toHttpUrl())
+            .filter { it.name.equals("JSESSIONID", true) && it.value.isNotBlank() }
+        if (sessionCookies.isEmpty()) return null
+        val digest = MessageDigest.getInstance("SHA-256")
+        for (cookie in sessionCookies.sortedBy { it.path }) {
+            digest.update(cookie.path.toByteArray())
+            digest.update(0)
+            digest.update(cookie.value.toByteArray())
+            digest.update(0)
+        }
+        return HexFormat.of().formatHex(digest.digest())
+    }
+
+    private fun currentResources(course: String): CourseResourceContext? = resourceContext?.takeIf {
+        it.course == course && nanoTime() - it.openedAt in 0L until RESOURCE_CONTEXT_NANOS &&
+            it.session != null && it.session == courseSessionFingerprint()
+    }
+
+    private fun courseTrail(detailId: String): List<String> {
         val trail = detailId.split(':')
-        require(trail.size in 1..9 && trail.drop(1).all { it.matches(Regex("[0-9a-f]{32}")) } && trail.distinct().size == trail.size)
+        require(trail.size in 1..9 && trail.drop(1).all { RESOURCE_TOKEN.matches(it) } && trail.distinct().size == trail.size)
+        require(taskNumber.matches(trail.first()))
+        return trail
+    }
+
+    private fun courseItems(detailId: String): List<CourseItem> {
+        val trail = courseTrail(detailId)
+        val context = currentResources(trail.first())
+        if (trail.size > 1 && context != null) {
+            val folder = context.listings[detailId.substringBeforeLast(':')]?.firstOrNull { it.row.id == detailId }
+            if (folder != null) return loadFolder(context, detailId, folder)
+        }
+        return rebuildDirectory(trail)
+    }
+
+    private fun loadFolder(context: CourseResourceContext, parent: String, folder: CourseItem): List<CourseItem> {
+        val items = listResources(checkNotNull(folder.link), context.course, parent, checkNotNull(folder.referer))
+        // A newly returned listing supersedes earlier authorization evidence from that subtree.
+        context.listings.keys.removeAll { it.startsWith("$parent:") }
+        context.listings[parent] = items
+        return items
+    }
+
+    private fun rebuildDirectory(trail: List<String>): List<CourseItem> {
         val id = trail.first()
-        require(id.matches(Regex("[1-9][0-9]{0,18}")))
         openCourseSession()
         val page = coursePage("$TASK_ORIGIN$TASK_HOME?courseId=$id", THEOL_WELCOME)
         val doc = Jsoup.parse(page.text, page.url.toString())
@@ -205,6 +256,9 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
         }
         var parent = id
         var items = entries.flatMap { listResources(it, id, parent, page.url) }.distinctBy { it.link }
+        val context = CourseResourceContext(id, courseSessionFingerprint(), nanoTime())
+        context.listings[id] = items
+        resourceContext = context
         if (trail.size == 1) {
             if (units.isEmpty() && items.isEmpty() && doc.selectFirst("#menu") == null) throw CampusUnavailable("未识别这门课程的教学栏目")
             return units + items
@@ -212,7 +266,7 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
         for (token in trail.drop(1)) {
             parent += ":$token"
             val folder = items.firstOrNull { it.row.id == parent } ?: throw CampusUnavailable("目录已变更，或不在当前课程授权范围内")
-            items = listResources(checkNotNull(folder.link), id, parent, checkNotNull(folder.referer))
+            items = loadFolder(context, parent, folder)
         }
         return items
     }
@@ -247,7 +301,10 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
 
     override fun courseResource(parent: String, id: String, output: OutputStream, progress: (Long, Long?) -> Unit) {
         synchronized(courseLock) {
-            val item = courseItems(parent).firstOrNull { it.row.attachmentPart == id && id.isNotEmpty() }
+            require(RESOURCE_TOKEN.matches(id))
+            val trail = courseTrail(parent)
+            val cached = currentResources(trail.first())?.listings?.get(parent)?.firstOrNull { it.row.attachmentPart == id }
+            val item = cached ?: rebuildDirectory(trail).firstOrNull { it.row.attachmentPart == id }
                 ?: throw CampusUnavailable("文件已变更，或不在当前课程目录内")
             http.downloadCourse(checkNotNull(item.link), checkNotNull(item.referer), output, progress)
         }
@@ -257,10 +314,26 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
         var next = entry
         var previous = referer
         repeat(5) {
-            val result = http.execute(Request.Builder().url(next).header("User-Agent", CAMPUS_BROWSER_UA)
-                .header("Referer", previous.toString()).build(), setOf(COURSE),
-                authNavigation = true, htmlRedirects = false, allowedPath = { validResourcePage(it, course) })
-            if (TheolParser.isPermissionDeniedOrExpired(result.text)) expired()
+            val result = try {
+                http.execute(Request.Builder().url(next).header("User-Agent", CAMPUS_BROWSER_UA)
+                    .header("Referer", previous.toString()).build(), setOf(COURSE),
+                    authNavigation = true, htmlRedirects = false, allowedPath = { validResourcePage(it, course) })
+            } catch (e: java.io.IOException) {
+                if (e is CampusUnavailable && e.httpStatus == 429) throw CampusUnavailable(COURSE_RATE_LIMIT, 429)
+                resourceContext = null
+                throw e
+            }
+            if (result.text.contains("访问过于频繁")) {
+                val doc = Jsoup.parse(result.text)
+                if (doc.select("script:not([src])").any { it.data().contains("访问过于频繁") } ||
+                    doc.body().text().let { it.length < 200 && it.contains("访问过于频繁") && it.contains("稍后再试") }) {
+                    throw CampusUnavailable(COURSE_RATE_LIMIT, 429)
+                }
+            }
+            if (TheolParser.isPermissionDeniedOrExpired(result.text)) {
+                resourceContext = null
+                expired()
+            }
             val redirect = TheolParser.extractResourceRedirectUrl(Jsoup.parse(result.text, result.url.toString()), result.url.toString())
                 ?.let { runCatching { it.toHttpUrl() }.getOrNull() }?.takeIf { validResourcePage(it, course) }
             if (redirect == null || redirect == next) return result
@@ -446,6 +519,9 @@ class LiveCampusProvider(client: OkHttpClient) : CampusProvider {
     companion object {
         internal val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val COURSE = "course.buct.edu.cn"
+        private const val RESOURCE_CONTEXT_NANOS = 120_000_000_000L
+        private val RESOURCE_TOKEN = Regex("[0-9a-f]{32}")
+        private const val COURSE_RATE_LIMIT = "北化在线提示访问过于频繁，请稍后再试"
         private const val PORTAL_CTX = "YXM9MiZ0PTYmZD0xMTYmcD0xJmY9MzAmbT1OJg__"
         private val TASK_EMPTY = listOf("暂无待办", "暂无待提交", "没有待提交", "暂无待完成", "没有待完成", "暂无作业")
         private val TASK_COURSE_COUNT = Regex("""([0-9]+)\s*门课程""")
